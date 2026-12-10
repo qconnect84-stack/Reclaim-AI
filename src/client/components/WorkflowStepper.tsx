@@ -15,14 +15,14 @@ export function WorkflowStepper({ trace, isProcessing = false, title }: Workflow
     <section className="card" aria-labelledby="workflow-stepper-heading">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
         <h2 id="workflow-stepper-heading" style={{ margin: 0, fontSize: '1.05rem' }}>
-          {title || '7-Stage Agentic Detective Pipeline'}
+          {title || 'Multi-Agent Architecture & Activity Timeline'}
         </h2>
         <span
           className={`badge ${isProcessing ? 'badge-info' : trace ? 'badge-found' : 'badge-neutral'}`}
           role="status"
           aria-live="polite"
         >
-          {isProcessing ? 'Agent Active' : trace ? 'Trace Recorded' : 'Ready'}
+          {isProcessing ? 'Agents Running' : trace ? 'Audit Recorded' : 'Standby'}
         </span>
       </div>
 
@@ -67,7 +67,7 @@ export function WorkflowStepper({ trace, isProcessing = false, title }: Workflow
                   </span>
                 </div>
                 <p style={{ margin: '0.2rem 0 0', fontSize: '0.82rem', color: '#334155' }}>
-                  {step?.summary ?? `${stage.agent} standby`}
+                  {step?.summary ?? stage.description}
                 </p>
                 {step && step.toolsInvoked.length > 0 && (
                   <div aria-label="Tools invoked">

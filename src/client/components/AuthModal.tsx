@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
 import type { UserPublic } from '../../shared/schemas.js';
 import { api, ApiError } from '../api/client.js';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog.js';
 
 interface AuthModalProps {
   open: boolean;
@@ -19,15 +20,9 @@ export function AuthModal(props: AuthModalProps) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  useAccessibleDialog(open, dialogRef, onClose);
 
   if (!open) return null;
 
@@ -72,6 +67,8 @@ export function AuthModal(props: AuthModalProps) {
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal-panel"
         role="dialog"
         aria-modal="true"

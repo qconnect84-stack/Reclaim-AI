@@ -21,6 +21,14 @@ export default defineConfig({
       '/api': {
         target: 'http://localhost:8080',
         changeOrigin: true,
+        bypass(req) {
+          const pathname = (req.url ?? '').split('?')[0] ?? '';
+          // Serve src/client/api/*.ts modules via Vite instead of proxying to Express
+          if (/^\/api\/.+\.(?:ts|tsx|mts|jsx|map)$/.test(pathname)) {
+            return req.url;
+          }
+          return undefined;
+        },
       },
     },
   },

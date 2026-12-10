@@ -6,8 +6,10 @@ import type { Repository } from '../storage/repository.js';
 export function createNotificationsRouter(
   repo: Repository,
   events: DetectiveEventBus,
+  options?: { isServerless?: boolean },
 ): Router {
   const router = Router();
+  const isServerless = Boolean(options?.isServerless);
 
   router.get('/notifications', requireAuth, async (req: AuthenticatedRequest, res, next) => {
     try {
@@ -18,6 +20,39 @@ export function createNotificationsRouter(
       }
       const notifications = await repo.listNotificationsForUser(user.id);
       res.json({ notifications });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  /**
+   * Serverless-compatible durable notification synchronization endpoint.
+   * Reads persisted notifications directly from DB across instances instead of relying
+   * on an in-memory event bus.
+   */
+  router.get('/notifications/sync', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const user = req.user;
+      if (!user) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const sinceRaw = typeof req.query.since === 'string' ? req.query.since.trim() : '';
+      const sinceMs = sinceRaw ? Date.parse(sinceRaw) : NaN;
+
+      const notifications = await repo.listNotificationsForUser(user.id);
+      const unreadCount = notifications.filter((n) => !n.read).length;
+      const newNotifications = Number.isFinite(sinceMs)
+        ? notifications.filter((n) => Date.parse(n.createdAt) > sinceMs)
+        : notifications;
+
+      res.json({
+        notifications,
+        newNotifications,
+        unreadCount,
+        realtimeMode: isServerless ? 'polling' : 'sse',
+        serverTime: new Date().toISOString(),
+      });
     } catch (err) {
       next(err);
     }
@@ -61,7 +96,18 @@ export function createNotificationsRouter(
       res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
     };
 
-    send('connected', { userId: user.id, timestamp: new Date().toISOString() });
+    if (isServerless) {
+      res.write('retry: 10000\n');
+      send('connected', {
+        userId: user.id,
+        mode: 'polling',
+        timestamp: new Date().toISOString(),
+      });
+      res.end();
+      return;
+    }
+
+    send('connected', { userId: user.id, mode: 'sse', timestamp: new Date().toISOString() });
 
     const keepAlive = setInterval(() => {
       res.write(': ping\n\n');

@@ -1,8 +1,18 @@
 import { MATCH_SCORE_WEIGHTS, MATCH_THRESHOLDS } from '../../shared/constants.js';
-import type { ExtractedCharacteristics, MatchScoreBreakdown } from '../../shared/schemas.js';
+import type {
+  ExtractedCharacteristics,
+  GeoLocation,
+  ItemCategory,
+  MatchScoreBreakdown,
+} from '../../shared/schemas.js';
+import {
+  comparePrivateSerials,
+  computeIdentityDisambiguation,
+  computeMicroWearOverlap,
+  type SerialInputSpec,
+} from './fingerprint.js';
 import { computeLocationScore } from './geo.js';
 import { computeTemporalScore } from './temporal.js';
-import type { GeoLocation, ItemCategory } from '../../shared/schemas.js';
 
 export function cosineSimilarity(a: number[], b: number[]): number {
   if (a.length === 0 || b.length === 0 || a.length !== b.length) {
@@ -24,7 +34,6 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 }
 
 export function normalizeCosineToUnit(cosine: number): number {
-  // Multimodal embeddings of related items usually fall in [0.45, 0.95], unrelated < 0.35
   return Number(Math.min(1, Math.max(0, cosine)).toFixed(4));
 }
 
@@ -73,6 +82,10 @@ export function computeCompositeScore(params: {
   visualSimilarity: number;
   semanticSimilarity: number;
   embeddingCosine: number;
+  lostExtracted?: ExtractedCharacteristics | null;
+  foundExtracted?: ExtractedCharacteristics | null;
+  lostPrivateSerial?: string | SerialInputSpec | null;
+  foundPrivateSerial?: string | SerialInputSpec | null;
   lostLocation: GeoLocation;
   foundLocation: GeoLocation;
   lostOccurredAt: string;
@@ -83,20 +96,61 @@ export function computeCompositeScore(params: {
 
   const visual = Math.min(1, Math.max(0, params.visualSimilarity));
   const semantic = Math.min(1, Math.max(0, params.semanticSimilarity));
+  const productSimilarity = Number(((visual * 0.55 + semantic * 0.45)).toFixed(4));
 
-  const weighted =
+  const serialMatchStatus = comparePrivateSerials(
+    params.lostPrivateSerial,
+    params.foundPrivateSerial,
+  );
+  const wear = computeMicroWearOverlap(
+    params.lostExtracted?.microWear,
+    params.foundExtracted?.microWear,
+  );
+
+  const physicalFingerprintSignal =
+    serialMatchStatus === 'exact_match'
+      ? 1.0
+      : serialMatchStatus === 'partial_tail_match'
+        ? 0.85
+        : serialMatchStatus === 'mismatch_conflict'
+          ? 0.0
+          : wear.hasSignalsOnBoth
+            ? Math.max(0.2, wear.overlapScore)
+            : 0.35;
+
+  const identityConfidence = computeIdentityDisambiguation({
+    serialMatchStatus,
+    physicalMarkOverlap: wear.overlapScore,
+    hasPhysicalSignalsOnBoth: wear.hasSignalsOnBoth,
+    locationScore: loc.score,
+    temporalScore: time.score,
+    temporalDirectionValid: time.temporalDirectionValid,
+  });
+
+  let weighted =
     visual * MATCH_SCORE_WEIGHTS.visual +
     semantic * MATCH_SCORE_WEIGHTS.semantic +
+    physicalFingerprintSignal * MATCH_SCORE_WEIGHTS.physicalFingerprint +
     loc.score * MATCH_SCORE_WEIGHTS.location +
     time.score * MATCH_SCORE_WEIGHTS.temporal;
 
-  // Penalize impossible chronological order slightly further so false positives don't float up
-  const finalOverall = time.temporalDirectionValid ? weighted : weighted * 0.72;
+  if (!time.temporalDirectionValid) {
+    weighted *= 0.72;
+  }
+
+  // Serial mismatch means two identical products with different serials cannot score as a strong match
+  if (serialMatchStatus === 'mismatch_conflict') {
+    weighted = Math.min(weighted, 0.34);
+  }
 
   return {
-    overall: Number(Math.min(1, Math.max(0, finalOverall)).toFixed(4)),
+    overall: Number(Math.min(1, Math.max(0, weighted)).toFixed(4)),
+    productSimilarity,
     visualSimilarity: Number(visual.toFixed(4)),
     semanticSimilarity: Number(semantic.toFixed(4)),
+    physicalMarkOverlap: wear.overlapScore,
+    identityConfidence,
+    serialMatchStatus,
     embeddingCosine: Number(params.embeddingCosine.toFixed(4)),
     locationScore: loc.score,
     distanceKm: loc.distanceKm,
@@ -107,6 +161,9 @@ export function computeCompositeScore(params: {
 }
 
 export function isCandidatePlausible(breakdown: MatchScoreBreakdown): boolean {
+  if (breakdown.serialMatchStatus === 'mismatch_conflict') {
+    return false;
+  }
   return (
     breakdown.distanceKm <= MATCH_THRESHOLDS.maxRadiusKm &&
     Math.abs(breakdown.timeDeltaHours) <= MATCH_THRESHOLDS.maxTimeWindowHours &&

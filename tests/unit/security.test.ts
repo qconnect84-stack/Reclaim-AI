@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { loadConfig } from '../../src/server/config.js';
 import {
   hashPassword,
   signSessionToken,
@@ -107,5 +108,32 @@ describe('Security primitives & upload hardening', () => {
     );
     expect(verifySessionToken(tok, secret)?.userId).toBe('u-1');
     expect(verifySessionToken(tok, 'other-secret')).toBeNull();
+  });
+
+  it('rejects missing/placeholder/identical secrets and disables demo users in production (R02 & R15)', () => {
+    expect(() =>
+      loadConfig({
+        NODE_ENV: 'production',
+        SESSION_SECRET: 'replace-with-strong-random-32-plus-char-secret',
+        RECOVERY_TOKEN_SECRET: 'valid-production-recovery-secret-32-chars!',
+      } as NodeJS.ProcessEnv),
+    ).toThrow(/SESSION_SECRET/i);
+
+    expect(() =>
+      loadConfig({
+        NODE_ENV: 'production',
+        SESSION_SECRET: 'identical-production-secret-minimum-32-chars!!',
+        RECOVERY_TOKEN_SECRET: 'identical-production-secret-minimum-32-chars!!',
+      } as NodeJS.ProcessEnv),
+    ).toThrow(/distinct/i);
+
+    const prodCfg = loadConfig({
+      NODE_ENV: 'production',
+      SESSION_SECRET: 'prod-session-secret-a1b2c3d4e5f6g7h8i9j0k1',
+      RECOVERY_TOKEN_SECRET: 'prod-recovery-secret-z9y8x7w6v5u4t3s2r1q0',
+      ENABLE_DEMO_USERS: 'true',
+    } as NodeJS.ProcessEnv);
+    expect(prodCfg.isProduction).toBe(true);
+    expect(prodCfg.enableDemoUsers).toBe(false);
   });
 });

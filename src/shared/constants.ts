@@ -10,64 +10,115 @@ export const ITEM_CATEGORIES = [
   { id: 'other', label: 'Other Items' },
 ] as const;
 
+export const CATEGORY_VERIFICATION_GUIDANCE: Record<string, string[]> = {
+  electronics: [
+    'Lockscreen wallpaper or paired Bluetooth device name',
+    'Last 4 characters of private serial / IMEI / model engraving',
+    'Specific scratch, crack, sticker, or case wear location',
+  ],
+  wallet_id: [
+    'Specific cards, receipts, or membership IDs inside compartments',
+    'Hidden initials, stitching damage, or currency pocket contents',
+  ],
+  keys: [
+    'Exact count and types of keys or RFID fobs on the ring',
+    'Keychain charm, engraving, or paint/tape markings',
+  ],
+  bags: [
+    'Contents stored in concealed interior or side pockets',
+    'Pin, patch, stain, or damaged zipper/strap details',
+  ],
+  jewelry_watches: [
+    'Inside engraving, clasp mechanism, or watch band sizing mark',
+    'Specific dial/bezel scratch or stone setting detail',
+  ],
+  clothing: [
+    'Size/care tag markings, pocket contents, or prescription/lens tint',
+    'Fraying, custom alteration, or temple arm scuff',
+  ],
+  documents_books: [
+    'Handwritten name, margin notes, stamped date, or bookmark item',
+    'Specific page dog-ears or cover corner crease',
+  ],
+  accessories: [
+    'Stickers, cap/lid dent, or custom marking near base',
+    'Interior residue, strap color, or hidden name label',
+  ],
+  other: [
+    'Unique scratches, stickers, custom markings, or hidden contents',
+    'Context of how or where item was last packaged or handled',
+  ],
+};
+
 export const WORKFLOW_STAGES = [
   {
-    key: 'report_submitted',
+    key: 'perception_agent',
     stepNumber: 1,
-    label: 'User reports lost or found item',
-    agent: 'Intake Gateway',
+    label: '01 — Perception Agent',
+    description: 'Extract visual characteristics, scratches/dents/stickers, and Digital Item Fingerprint.',
+    agent: '01 — Perception Agent',
   },
   {
-    key: 'characteristics_extracted',
+    key: 'matching_agent',
     stepNumber: 2,
-    label: 'AI extracts item characteristics',
-    agent: 'Vision & Feature Agent',
+    label: '02 — Matching Agent',
+    description: 'Compare image, text, location, timestamp, and private identifier signals.',
+    agent: '02 — Matching Agent',
   },
   {
-    key: 'database_searched',
+    key: 'detective_agent',
     stepNumber: 3,
-    label: 'Matching agent searches database',
-    agent: 'Matching Agent',
+    label: '03 — Detective Agent',
+    description: 'Disambiguate identical items, detect competing matches & claimant conflicts.',
+    agent: '03 — Detective Agent',
   },
   {
-    key: 'matches_ranked',
+    key: 'notification_agent',
     stepNumber: 4,
-    label: 'Agent ranks potential matches',
-    agent: 'Detective Ranking Agent',
+    label: '04 — Notification Agent',
+    description: 'Alert relevant owners, finders, and stewards automatically.',
+    agent: '04 — Notification Agent',
   },
   {
-    key: 'questions_generated',
+    key: 'verification_agent',
     stepNumber: 5,
-    label: 'Verification agent generates private questions',
-    agent: 'Verification Agent',
+    label: '05 — Verification Agent',
+    description: 'Generate category-specific questions and evaluate private ownership evidence.',
+    agent: '05 — Verification Agent',
   },
   {
-    key: 'users_notified',
+    key: 'recovery_agent',
     stepNumber: 6,
-    label: 'Notification agent alerts users',
-    agent: 'Notification Agent',
-  },
-  {
-    key: 'recovery_orchestrated',
-    stepNumber: 7,
-    label: 'Ownership review and secure recovery',
-    agent: 'Recovery Handoff Agent',
+    label: '06 — Recovery Agent',
+    description: 'Coordinate human-in-the-loop review, single-use handover code, and recovery.',
+    agent: '06 — Recovery Agent',
   },
 ] as const;
 
 export const MATCH_SCORE_WEIGHTS = {
-  visual: 0.35,
-  semantic: 0.30,
-  location: 0.20,
-  temporal: 0.15,
+  visual: 0.30,
+  semantic: 0.25,
+  physicalFingerprint: 0.20,
+  location: 0.15,
+  temporal: 0.10,
 } as const;
 
 export const MATCH_THRESHOLDS = {
-  candidateMinimum: 0.50,
-  autoNotifyMinimum: 0.58,
-  verificationPassScore: 0.70,
+  candidateMinimum: 0.48,
+  ambiguityDeltaThreshold: 0.12,
+  identityDisambiguationMinimum: 0.55,
+  verificationPassScore: 0.72,
+  insufficientEvidenceFloor: 0.42,
   maxRadiusKm: 50,
   maxTimeWindowHours: 24 * 30, // 30 days
+} as const;
+
+export const FRAUD_LIMITS = {
+  maxClaimsPerWindow: 4,
+  claimWindowHours: 24,
+  maxFailedVerificationsPerMatch: 3,
+  maxFailedVerificationsPerUser24h: 5,
+  maxPinAttemptsPerMatch: 3,
 } as const;
 
 export const CAMPUS_PRESETS = [

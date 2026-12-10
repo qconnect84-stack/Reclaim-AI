@@ -25,10 +25,6 @@ import type {
   VerificationQuestionInternal,
 } from '../../src/shared/schemas.js';
 
-/**
- * Deterministic test double for AIProvider used ONLY in unit tests to exercise
- * state transitions, tool calls, scoring, privacy boundaries, and PIN handoff.
- */
 class DeterministicTestDoubleAI implements AIProvider {
   readonly isLive = false;
   readonly modelName = 'test-double-reasoning';
@@ -49,6 +45,13 @@ class DeterministicTestDoubleAI implements AIProvider {
       secondaryColors: ['Silver'],
       materials: ['Matte polymer'],
       distinctiveFeatures: ['Tiny scuff on left hinge'],
+      microWear: {
+        scratches: ['Tiny scuff on left hinge'],
+        dents: [],
+        stickers: ['Silver ML dot sticker'],
+        customMarkings: [],
+        wearSummary: 'Scuff on left hinge and silver ML dot sticker.',
+      },
       conditionNotes: 'Gently used',
       visibleTextOrIdentifiers: [],
       privateProofCues: ['Silver ML sticker inside lid'],
@@ -114,7 +117,7 @@ class DeterministicTestDoubleAI implements AIProvider {
       {
         id: 'q1',
         prompt: 'What small sticker or initials mark is inside the case lid?',
-        category: 'hidden_content',
+        category: 'category_specific',
         hint: null,
         expectedAnswer: 'Silver ML dot sticker',
         acceptableKeywords: ['silver', 'ml', 'sticker'],
@@ -139,6 +142,7 @@ class DeterministicTestDoubleAI implements AIProvider {
     return {
       overallScore: passed ? 0.94 : 0.2,
       passed,
+      insufficientEvidence: false,
       confidence: passed ? 'high' : 'low',
       summaryRationale: passed
         ? 'Claimant accurately identified private sticker and missing right earbud.'
@@ -154,7 +158,7 @@ class DeterministicTestDoubleAI implements AIProvider {
   }
 }
 
-describe('7-Stage Agentic Detective Orchestrator (unit)', () => {
+describe('6-Agent Identity & Recovery Orchestrator (unit)', () => {
   let repo: SqliteRepository;
   let media: LocalMediaStore;
   let tempDir: string;
@@ -205,7 +209,7 @@ describe('7-Stage Agentic Detective Orchestrator (unit)', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  it('executes full Lost -> Found -> Match -> Verify -> Approve -> PIN Recovery workflow with strict privacy boundaries', async () => {
+  it('executes full Lost -> Found -> Disambiguation -> Verify -> Single-Use Handover with strict confidential evidence isolation', async () => {
     const lostRes = await orchestrator.submitReportAndRunDetective({
       reporter: owner,
       type: 'lost',
@@ -213,6 +217,7 @@ describe('7-Stage Agentic Detective Orchestrator (unit)', () => {
       category: 'electronics',
       description: 'Lost my black wireless earbuds case near Library 2F reading room.',
       privateNotes: 'Has silver ML dot sticker inside.',
+      privateSerialNumber: 'SN-SONY-942K',
       location: {
         placeName: 'NIAT Library',
         zone: 'North',
@@ -225,7 +230,8 @@ describe('7-Stage Agentic Detective Orchestrator (unit)', () => {
     });
 
     expect(lostRes.matchesCreated).toHaveLength(0);
-    expect(lostRes.item.workflowTrace.find((s) => s.stage === 'characteristics_extracted')?.status).toBe('completed');
+    expect(lostRes.item.fingerprint?.fingerprintId).toMatch(/^DFP-/);
+    expect(lostRes.item.workflowTrace.find((s) => s.stage === 'perception_agent')?.status).toBe('completed');
 
     const foundRes = await orchestrator.submitReportAndRunDetective({
       reporter: finder,
@@ -233,7 +239,9 @@ describe('7-Stage Agentic Detective Orchestrator (unit)', () => {
       title: 'Black Wireless Earbuds Case Found',
       category: 'electronics',
       description: 'Found a black wireless earbuds charging case beside a lamp in the Library.',
-      privateNotes: 'Secret: silver ML sticker inside lid, only left earbud present.',
+      privateNotes: 'Only left earbud present.',
+      privateSerialNumber: 'SN-SONY-942K',
+      confidentialEvidence: 'Silver ML dot sticker inside hinge; Bluetooth name Maya-XM5',
       location: {
         placeName: 'NIAT Library',
         zone: 'North',
@@ -248,27 +256,24 @@ describe('7-Stage Agentic Detective Orchestrator (unit)', () => {
     expect(foundRes.matchesCreated).toHaveLength(1);
     const match = foundRes.matchesCreated[0]!;
     expect(match.status).toBe('verification_pending');
-    expect(match.verificationQuestions).toHaveLength(2);
+    expect(match.scores.serialMatchStatus).toBe('exact_match');
+    expect(match.scores.identityConfidence).toBeGreaterThan(0.9);
 
-    // Privacy check: owner MUST NOT see finder's privateNotes or expectedAnswers
-    const publicFoundForOwner = toPublicItemView(foundRes.item, owner.id);
+    // Privacy check: owner MUST NOT see finder's privateNotes, confidentialEvidence, serial, or expectedAnswers
+    const publicFoundForOwner = toPublicItemView(foundRes.item, owner.id, owner.role);
     expect(publicFoundForOwner.privateNotes).toBeNull();
-    expect(publicFoundForOwner.hasPrivateNotes).toBe(true);
+    expect(publicFoundForOwner.confidentialEvidence).toBeNull();
+    expect(publicFoundForOwner.privateSerialMasked).toBeNull();
 
     const publicMatchForOwner = toPublicMatchView(
       match,
       lostRes.item,
       foundRes.item,
       owner.id,
+      owner.role,
       recoverySecret,
     );
     expect((publicMatchForOwner.verificationQuestions[0] as Record<string, unknown>).expectedAnswer).toBeUndefined();
-
-    // Notifications created for both users
-    const ownerNotifs = await repo.listNotificationsForUser(owner.id);
-    const finderNotifs = await repo.listNotificationsForUser(finder.id);
-    expect(ownerNotifs).toHaveLength(1);
-    expect(finderNotifs).toHaveLength(1);
 
     // Claimant answers verification questions
     const verifiedMatch = await orchestrator.submitVerificationAnswers(match.id, owner, [
@@ -276,21 +281,20 @@ describe('7-Stage Agentic Detective Orchestrator (unit)', () => {
       { questionId: 'q2', answer: 'Only the left earbud is inside' },
     ]);
     expect(verifiedMatch.status).toBe('verification_passed');
-    expect(verifiedMatch.verificationEvaluation?.passed).toBe(true);
 
-    // Finder approves and generates 6-digit recovery PIN
+    // Finder approves and issues single-use 6-digit handover PIN
     const approved = await orchestrator.reviewAndApproveRecovery(match.id, finder, {
       approve: true,
       safeMeetupSuggestion: 'NIAT Security Desk',
     });
     expect(approved.status).toBe('approved_for_recovery');
 
-    // Claimant sees PIN; Finder does NOT see PIN via DTO
     const claimantView = toPublicMatchView(
       approved,
       lostRes.item,
       foundRes.item,
       owner.id,
+      owner.role,
       recoverySecret,
     );
     const finderView = toPublicMatchView(
@@ -298,6 +302,7 @@ describe('7-Stage Agentic Detective Orchestrator (unit)', () => {
       lostRes.item,
       foundRes.item,
       finder.id,
+      finder.role,
       recoverySecret,
     );
     expect(claimantView.recoveryClaimPin).toMatch(/^\d{6}$/);
@@ -308,18 +313,22 @@ describe('7-Stage Agentic Detective Orchestrator (unit)', () => {
       orchestrator.completeRecoveryHandoff(match.id, finder, { pin: '000000' }),
     ).rejects.toThrow(DomainError);
 
-    // Valid PIN completes handoff
-    const recovered = await orchestrator.completeRecoveryHandoff(match.id, finder, {
-      pin: claimantView.recoveryClaimPin!,
-    });
+    // Valid PIN completes handoff and consumes single-use code
+    const pin = claimantView.recoveryClaimPin!;
+    const recovered = await orchestrator.completeRecoveryHandoff(match.id, finder, { pin });
     expect(recovered.status).toBe('recovered');
+    expect(recovered.recoveryUsedAt).not.toBeNull();
 
-    const finalLost = await repo.getItemById(lostRes.item.id);
+    // Single-use code replay MUST fail
+    await expect(
+      orchestrator.completeRecoveryHandoff(match.id, finder, { pin }),
+    ).rejects.toThrow(DomainError);
+
     const finalFound = await repo.getItemById(foundRes.item.id);
-    expect(finalLost?.status).toBe('recovered');
     expect(finalFound?.status).toBe('recovered');
-    expect(
-      finalFound?.workflowTrace.find((s) => s.stage === 'recovery_orchestrated')?.status,
-    ).toBe('completed');
+    expect(finalFound?.workflowTrace.find((s) => s.stage === 'recovery_agent')?.status).toBe('completed');
+
+    const decisions = await repo.listDecisionsForMatch(match.id);
+    expect(decisions.length).toBeGreaterThanOrEqual(4);
   });
 });

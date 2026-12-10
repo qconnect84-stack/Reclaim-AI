@@ -1,8 +1,10 @@
 import type {
+  AdditionalEvidenceEntry,
   ClaimantAnswerItem,
   ExtractedCharacteristics,
   ItemCategory,
   ItemType,
+  SerialMatchStatus,
   VerificationEvaluation,
   VerificationQuestionInternal,
 } from '../../shared/schemas.js';
@@ -19,6 +21,9 @@ export interface CandidateSearchHit {
   extracted: ExtractedCharacteristics | null;
   embeddingCosine: number;
   attributeOverlap: number;
+  physicalMarkOverlap: number;
+  serialMatchStatus: SerialMatchStatus;
+  identityConfidence: number;
   distanceKm: number;
   locationScore: number;
   timeDeltaHours: number;
@@ -68,6 +73,7 @@ export interface AIProvider {
     category: ItemCategory;
     description: string;
     privateNotes?: string;
+    confidentialEvidence?: string;
     image?: { base64: string; mimeType: string } | null;
   }): Promise<ExtractedCharacteristics>;
 
@@ -103,5 +109,6 @@ export interface AIProvider {
     foundItem: ItemRecord;
     questions: VerificationQuestionInternal[];
     answers: ClaimantAnswerItem[];
+    additionalEvidence?: AdditionalEvidenceEntry[];
   }): Promise<VerificationEvaluation>;
 }

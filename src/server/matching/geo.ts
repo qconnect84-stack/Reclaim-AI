@@ -1,27 +1,59 @@
+import crypto from 'node:crypto';
 import type { GeoLocation } from '../../shared/schemas.js';
+import {
+  buildApproximatePublicLocation,
+  haversineDistanceKm,
+  offsetCoordinates,
+} from '../../shared/geo.js';
 
-const EARTH_RADIUS_KM = 6371.0088;
+export { haversineDistanceKm };
 
-function toRadians(deg: number): number {
-  return (deg * Math.PI) / 180;
-}
+export function computePublicApproximateLocation(params: {
+  itemId: string;
+  location: GeoLocation;
+  secret?: string;
+}): GeoLocation {
+  if (!params.secret) {
+    return buildApproximatePublicLocation({
+      itemId: params.itemId,
+      location: params.location,
+    });
+  }
 
-export function haversineDistanceKm(
-  lat1: number,
-  lng1: number,
-  lat2: number,
-  lng2: number,
-): number {
-  const dLat = toRadians(lat2 - lat1);
-  const dLng = toRadians(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRadians(lat1)) *
-      Math.cos(toRadians(lat2)) *
-      Math.sin(dLng / 2) *
-      Math.sin(dLng / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return EARTH_RADIUS_KM * c;
+  const publicRadiusMeters = Math.max(300, Math.round(params.location.radiusMeters ?? 250));
+  const hmac = crypto
+    .createHmac('sha256', params.secret)
+    .update(`public-geo:${params.itemId}`)
+    .digest();
+
+  const bearingInt = hmac.readUInt32BE(0);
+  const fracInt = hmac.readUInt32BE(4);
+  const bearingRad = (bearingInt / 0xffffffff) * Math.PI * 2;
+  const offsetFraction = 0.35 + (fracInt / 0xffffffff) * 0.3;
+  const offsetMeters = publicRadiusMeters * offsetFraction;
+
+  const shifted = offsetCoordinates(
+    params.location.lat,
+    params.location.lng,
+    offsetMeters,
+    bearingRad,
+  );
+
+  const zoneText = params.location.zone?.trim();
+  const maskedPlaceName = params.location.isPrivateAddress
+    ? zoneText
+      ? `${zoneText} (Approximate Area)`
+      : 'Approximate Area (Private Address Hidden)'
+    : params.location.placeName;
+
+  return {
+    placeName: maskedPlaceName,
+    zone: params.location.zone ?? '',
+    lat: shifted.lat,
+    lng: shifted.lng,
+    radiusMeters: publicRadiusMeters,
+    isPrivateAddress: Boolean(params.location.isPrivateAddress),
+  };
 }
 
 export function computeLocationScore(

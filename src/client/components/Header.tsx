@@ -1,8 +1,10 @@
-import { Bell, LogIn, LogOut, Search, ShieldCheck, Sparkles, UserCheck } from 'lucide-react';
+import { Bell, ClipboardList, Fingerprint, LogIn, LogOut, MapPin, ShieldCheck, UserCheck } from 'lucide-react';
 import type { UserPublic } from '../../shared/schemas.js';
 import type { HealthResponse } from '../api/client.js';
 
-export type ActiveTab = 'report' | 'board' | 'matches';
+const reclaimLogoUrl = new URL('../assets/reclaim-ai-return-pin.png', import.meta.url).href;
+
+export type ActiveTab = 'report' | 'board' | 'matches' | 'admin';
 
 interface HeaderProps {
   activeTab: ActiveTab;
@@ -13,6 +15,7 @@ interface HeaderProps {
   health: HealthResponse | null;
   unreadCount: number;
   matchCount: number;
+  reviewQueueCount: number;
   onOpenNotifications: () => void;
   onOpenAuthModal: () => void;
   onDemoSwitch: (userId: string) => void;
@@ -29,6 +32,7 @@ export function Header(props: HeaderProps) {
     health,
     unreadCount,
     matchCount,
+    reviewQueueCount,
     onOpenNotifications,
     onOpenAuthModal,
     onDemoSwitch,
@@ -42,28 +46,18 @@ export function Header(props: HeaderProps) {
       </a>
 
       <div className="header-inner">
-        <div className="brand-group">
-          <span className="brand-badge" aria-hidden="true">
-            <Search size={20} />
-          </span>
-          <div>
-            <h1 className="brand-title">ReClaim AI — The Lost &amp; Found Detective</h1>
-            <p className="brand-subtitle">
-              Multimodal Gemini AI matching, private verification &amp; PIN-secured recovery
-            </p>
-          </div>
-        </div>
+        <button className="brand-home" type="button" aria-label="ReClaim AI home" onClick={() => onSelectTab('report')}>
+          <img src={reclaimLogoUrl} width={2172} height={724} alt="" className="brand-logo" />
+        </button>
 
         <div className="header-controls">
-          {health && (
+          {health?.aiConfigured && (
             <span
               className={`ai-status-pill ${health.aiConfigured ? 'ready' : 'warn'}`}
               title={`Reasoning: ${health.reasoningModel} | Embedding: ${health.embeddingModel} | Storage: ${health.storageMode}`}
             >
-              <Sparkles size={14} aria-hidden="true" />
-              {health.aiConfigured
-                ? `${health.reasoningModel} · ${health.storageMode.toUpperCase()}`
-                : 'GEMINI_API_KEY needed'}
+              <span className="connection-dot" aria-hidden="true" />
+              Matching online
             </span>
           )}
 
@@ -154,7 +148,7 @@ export function Header(props: HeaderProps) {
             className="nav-tab"
             onClick={() => onSelectTab('report')}
           >
-            Report Lost / Found
+            <ClipboardList size={17} aria-hidden="true" /> Report Lost / Found
           </button>
           <button
             id="tab-board"
@@ -165,7 +159,7 @@ export function Header(props: HeaderProps) {
             className="nav-tab"
             onClick={() => onSelectTab('board')}
           >
-            Case Board &amp; Radar
+            <MapPin size={17} aria-hidden="true" /> Case Board &amp; Radar
           </button>
           <button
             id="tab-matches"
@@ -176,9 +170,23 @@ export function Header(props: HeaderProps) {
             className="nav-tab"
             onClick={() => onSelectTab('matches')}
           >
-            <span>Matches &amp; Recovery</span>
+            <Fingerprint size={17} aria-hidden="true" /> <span>Matches &amp; Recovery</span>
             {matchCount > 0 && (
               <span className="badge badge-info tabular-nums">{matchCount}</span>
+            )}
+          </button>
+          <button
+            id="tab-admin"
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'admin'}
+            aria-controls="panel-admin"
+            className="nav-tab"
+            onClick={() => onSelectTab('admin')}
+          >
+            <ShieldCheck size={17} aria-hidden="true" /> <span>{user?.role === 'steward' ? 'Admin Review & Audit' : 'Agent Timeline'}</span>
+            {user?.role === 'steward' && reviewQueueCount > 0 && (
+              <span className="badge badge-warn tabular-nums">{reviewQueueCount}</span>
             )}
           </button>
         </div>

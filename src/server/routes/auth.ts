@@ -11,6 +11,7 @@ import {
   type AuthenticatedRequest,
 } from '../auth/session.js';
 import type { AppConfig } from '../config.js';
+import { DistributedRateLimitStore } from '../security/rateLimitStore.js';
 import type { Repository, UserRecord } from '../storage/repository.js';
 
 function toUserPublic(u: UserRecord): UserPublic {
@@ -31,6 +32,7 @@ export function createAuthRouter(repo: Repository, config: AppConfig): Router {
     max: 60,
     standardHeaders: true,
     legacyHeaders: false,
+    store: new DistributedRateLimitStore(repo, 'auth'),
     message: { error: 'Too many authentication attempts. Please wait and try again.' },
   });
 

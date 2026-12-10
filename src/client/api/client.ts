@@ -1,11 +1,14 @@
 import type {
+  AgentDecisionRecord,
   ClaimantAnswerItem,
   ItemCategory,
   ItemPublicView,
   ItemStatus,
   ItemType,
+  LocationSearchResult,
   MatchPublicView,
   NotificationItem,
+  RecoveryLocation,
   UserPublic,
 } from '../../shared/schemas.js';
 
@@ -15,8 +18,15 @@ export interface HealthResponse {
   aiConfigured: boolean;
   reasoningModel: string;
   embeddingModel: string;
-  storageMode: 'local' | 'gcp';
+  storageMode: 'local' | 'supabase' | 'gcp';
+  signedUploadsEnabled?: boolean;
+  realtimeMode?: 'sse' | 'polling';
   demoUsersEnabled: boolean;
+  locationIntelligence?: {
+    provider: string;
+    geocodingEnabled: boolean;
+    spatialDatabaseQueries: boolean;
+  };
   timestamp: string;
 }
 
@@ -94,6 +104,9 @@ export const api = {
     status?: ItemStatus;
     q?: string;
     mine?: boolean;
+    lat?: number;
+    lng?: number;
+    radiusKm?: number;
   }) => {
     const sp = new URLSearchParams();
     if (params?.type) sp.set('type', params.type);
@@ -101,15 +114,98 @@ export const api = {
     if (params?.status) sp.set('status', params.status);
     if (params?.q) sp.set('q', params.q);
     if (params?.mine) sp.set('mine', 'true');
+    if (typeof params?.lat === 'number' && Number.isFinite(params.lat)) {
+      sp.set('lat', String(params.lat));
+    }
+    if (typeof params?.lng === 'number' && Number.isFinite(params.lng)) {
+      sp.set('lng', String(params.lng));
+    }
+    if (typeof params?.radiusKm === 'number' && Number.isFinite(params.radiusKm)) {
+      sp.set('radiusKm', String(params.radiusKm));
+    }
     const qs = sp.toString();
     return requestJson<{ items: ItemPublicView[] }>(`/api/items${qs ? `?${qs}` : ''}`);
   },
 
-  createItem: (formData: FormData) =>
-    requestJson<{ item: ItemPublicView; matchesCreated: MatchPublicView[] }>('/api/items', {
+  searchLocations: (q: string, limit = 5) => {
+    const sp = new URLSearchParams({ q, limit: String(limit) });
+    return requestJson<{
+      results: LocationSearchResult[];
+      geocoderAvailable: boolean;
+      attribution: string;
+    }>(`/api/locations/search?${sp.toString()}`);
+  },
+
+  reverseGeocode: (lat: number, lng: number) => {
+    const sp = new URLSearchParams({ lat: String(lat), lng: String(lng) });
+    return requestJson<{
+      placeName: string | null;
+      zone: string | null;
+      displayName: string | null;
+      geocoderAvailable: boolean;
+      attribution: string;
+    }>(`/api/locations/reverse?${sp.toString()}`);
+  },
+
+  requestSignedUpload: (payload: {
+    mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+    sizeBytes: number;
+  }) =>
+    requestJson<
+      | {
+          mode: 'signed';
+          signedUrl: string;
+          objectPath: string;
+          bucket: string;
+          expiresInSeconds: number;
+          maxBytes: number;
+        }
+      | {
+          mode: 'multipart';
+          maxBytes: number;
+        }
+    >('/api/uploads/sign', {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  createItem: (formData: FormData, idempotencyKey?: string) =>
+    requestJson<{
+      item: ItemPublicView;
+      matchesCreated: MatchPublicView[];
+      deduplicated?: boolean;
+    }>('/api/items', {
+      method: 'POST',
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
       body: formData,
     }),
+
+  retryItemDetective: (itemId: string) =>
+    requestJson<{ item: ItemPublicView; matchesCreated: MatchPublicView[] }>(
+      `/api/items/${encodeURIComponent(itemId)}/retry-detective`,
+      {
+        method: 'POST',
+      },
+    ),
+
+  claimFoundItem: (
+    itemId: string,
+    payload: {
+      description: string;
+      privateSerialNumber?: string;
+      serialIsTailOnly?: boolean;
+      privateNotes?: string;
+    },
+  ) =>
+    requestJson<{ match: MatchPublicView }>(
+      `/api/items/${encodeURIComponent(itemId)}/claim`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
 
   closeItem: (itemId: string) =>
     requestJson<{ item: ItemPublicView }>(`/api/items/${encodeURIComponent(itemId)}/close`, {
@@ -128,12 +224,71 @@ export const api = {
       },
     ),
 
+  submitAdditionalEvidence: (
+    matchId: string,
+    payload: { evidenceText: string; serialLast4?: string },
+  ) =>
+    requestJson<{ match: MatchPublicView }>(
+      `/api/matches/${encodeURIComponent(matchId)}/evidence`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
+
   reviewMatch: (
     matchId: string,
-    payload: { approve: boolean; safeMeetupSuggestion?: string },
+    payload: {
+      approve: boolean;
+      safeMeetupSuggestion?: string;
+      privateRecoveryLocation?: RecoveryLocation;
+      reviewerNotes?: string;
+      requestMoreEvidencePrompt?: string;
+    },
   ) =>
     requestJson<{ match: MatchPublicView }>(
       `/api/matches/${encodeURIComponent(matchId)}/review`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  renewHandoverCode: (
+    matchId: string,
+    payload?: { safeMeetupSuggestion?: string; privateRecoveryLocation?: RecoveryLocation },
+  ) =>
+    requestJson<{ match: MatchPublicView }>(
+      `/api/matches/${encodeURIComponent(matchId)}/renew-code`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload ?? {}),
+      },
+    ),
+
+  getAuditTimeline: () =>
+    requestJson<{ decisions: AgentDecisionRecord[] }>('/api/audit'),
+
+  getAdminReviewQueue: () =>
+    requestJson<{ queue: MatchPublicView[]; recentDecisions: AgentDecisionRecord[] }>(
+      '/api/admin/review-queue',
+    ),
+
+  submitAdminDecision: (
+    matchId: string,
+    payload: {
+      decision: 'approve' | 'reject' | 'request_evidence';
+      notes: string;
+      safeMeetupSuggestion?: string;
+      privateRecoveryLocation?: RecoveryLocation;
+      evidencePrompt?: string;
+    },
+  ) =>
+    requestJson<{ match: MatchPublicView }>(
+      `/api/admin/matches/${encodeURIComponent(matchId)}/decision`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -153,6 +308,17 @@ export const api = {
 
   listNotifications: () =>
     requestJson<{ notifications: NotificationItem[] }>('/api/notifications'),
+
+  syncNotifications: (since?: string) => {
+    const qs = since ? `?since=${encodeURIComponent(since)}` : '';
+    return requestJson<{
+      notifications: NotificationItem[];
+      newNotifications: NotificationItem[];
+      unreadCount: number;
+      realtimeMode: 'sse' | 'polling';
+      serverTime: string;
+    }>(`/api/notifications/sync${qs}`);
+  },
 
   markNotificationRead: (id: string) =>
     requestJson<{ ok: boolean }>(`/api/notifications/${encodeURIComponent(id)}/read`, {

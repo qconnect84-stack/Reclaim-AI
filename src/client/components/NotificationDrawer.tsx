@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import { Bell, Check, ExternalLink, X } from 'lucide-react';
 import type { NotificationItem } from '../../shared/schemas.js';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog.js';
 
 interface NotificationDrawerProps {
   open: boolean;
@@ -12,15 +13,9 @@ interface NotificationDrawerProps {
 
 export function NotificationDrawer(props: NotificationDrawerProps) {
   const { open, notifications, onClose, onMarkRead, onOpenMatch } = props;
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  useAccessibleDialog(open, dialogRef, onClose);
 
   if (!open) return null;
 
@@ -33,6 +28,8 @@ export function NotificationDrawer(props: NotificationDrawerProps) {
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal-panel"
         role="dialog"
         aria-modal="true"

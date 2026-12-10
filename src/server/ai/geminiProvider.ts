@@ -1,7 +1,10 @@
 import { GoogleGenAI } from '@google/genai';
+import { remainingAiBudgetMs } from './requestBudget.js';
 import { z } from 'zod';
+import { redactSensitiveText } from '../security/redact.js';
 import {
   ExtractedCharacteristicsSchema,
+  type AdditionalEvidenceEntry,
   type ClaimantAnswerItem,
   type ExtractedCharacteristics,
   type ItemCategory,
@@ -9,7 +12,6 @@ import {
   type VerificationEvaluation,
   type VerificationQuestionInternal,
 } from '../../shared/schemas.js';
-import type { ItemRecord } from '../storage/repository.js';
 import {
   buildDetectiveAgentPrompt,
   buildExtractionPrompt,
@@ -17,11 +19,11 @@ import {
   buildVerificationJudgePrompt,
   buildVerificationQuestionPrompt,
 } from '../agents/prompts.js';
+import type { ItemRecord } from '../storage/repository.js';
 import type {
   AIProvider,
   MatchingDetectiveToolset,
   PairwiseVisualComparison,
-  RankedMatchAssessment,
 } from './types.js';
 
 const EXTRACTION_JSON_SCHEMA = {
@@ -48,6 +50,17 @@ const EXTRACTION_JSON_SCHEMA = {
     secondaryColors: { type: 'array', items: { type: 'string' } },
     materials: { type: 'array', items: { type: 'string' } },
     distinctiveFeatures: { type: 'array', items: { type: 'string' } },
+    microWear: {
+      type: 'object',
+      properties: {
+        scratches: { type: 'array', items: { type: 'string' } },
+        dents: { type: 'array', items: { type: 'string' } },
+        stickers: { type: 'array', items: { type: 'string' } },
+        customMarkings: { type: 'array', items: { type: 'string' } },
+        wearSummary: { type: 'string' },
+      },
+      required: ['scratches', 'dents', 'stickers', 'customMarkings', 'wearSummary'],
+    },
     conditionNotes: { type: 'string' },
     visibleTextOrIdentifiers: { type: 'array', items: { type: 'string' } },
     privateProofCues: { type: 'array', items: { type: 'string' } },
@@ -63,6 +76,7 @@ const EXTRACTION_JSON_SCHEMA = {
     'secondaryColors',
     'materials',
     'distinctiveFeatures',
+    'microWear',
     'conditionNotes',
     'visibleTextOrIdentifiers',
     'privateProofCues',
@@ -133,7 +147,13 @@ const VERIFICATION_QUESTIONS_JSON_SCHEMA = {
           prompt: { type: 'string' },
           category: {
             type: 'string',
-            enum: ['visual_detail', 'hidden_content', 'context_history', 'identifier'],
+            enum: [
+              'visual_detail',
+              'hidden_content',
+              'context_history',
+              'identifier',
+              'category_specific',
+            ],
           },
           hint: { type: ['string', 'null'] },
           expectedAnswer: { type: 'string' },
@@ -158,6 +178,7 @@ const VERIFICATION_EVAL_JSON_SCHEMA = {
   properties: {
     overallScore: { type: 'number' },
     passed: { type: 'boolean' },
+    insufficientEvidence: { type: 'boolean' },
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
     summaryRationale: { type: 'string' },
     perQuestionResults: {
@@ -177,6 +198,7 @@ const VERIFICATION_EVAL_JSON_SCHEMA = {
   required: [
     'overallScore',
     'passed',
+    'insufficientEvidence',
     'confidence',
     'summaryRationale',
     'perQuestionResults',
@@ -212,7 +234,13 @@ const VerificationQuestionsZod = z.object({
       z.object({
         id: z.string().min(1),
         prompt: z.string().min(5).max(300),
-        category: z.enum(['visual_detail', 'hidden_content', 'context_history', 'identifier']),
+        category: z.enum([
+          'visual_detail',
+          'hidden_content',
+          'context_history',
+          'identifier',
+          'category_specific',
+        ]),
         hint: z.string().nullable().default(null),
         expectedAnswer: z.string().min(1).max(300),
         acceptableKeywords: z.array(z.string()).max(12),
@@ -225,6 +253,7 @@ const VerificationQuestionsZod = z.object({
 const VerificationJudgeZod = z.object({
   overallScore: z.number().min(0).max(1),
   passed: z.boolean(),
+  insufficientEvidence: z.boolean().default(false),
   confidence: z.enum(['high', 'medium', 'low']),
   summaryRationale: z.string().max(600),
   perQuestionResults: z.array(
@@ -247,7 +276,82 @@ export class GeminiNotConfiguredError extends Error {
   }
 }
 
-function parseJsonOutput<T>(rawText: string | null | undefined, schema: z.ZodType<T>): T {
+export class GeminiRateLimitError extends Error {
+  readonly statusCode = 429;
+  constructor(message = 'Gemini AI rate limit or quota reached. Please wait briefly and retry.') {
+    super(message);
+    this.name = 'GeminiRateLimitError';
+  }
+}
+
+export class GeminiUnavailableError extends Error {
+  readonly statusCode = 503;
+  constructor(message = 'Gemini AI service is temporarily unavailable. Your report was saved and can be retried.') {
+    super(message);
+    this.name = 'GeminiUnavailableError';
+  }
+}
+
+function classifyGeminiError(err: unknown): {
+  retryable: boolean;
+  isRateLimit: boolean;
+  safeMessage: string;
+} {
+  const rawMessage = err instanceof Error ? err.message : String(err ?? 'Unknown Gemini error');
+  const safeMessage = redactSensitiveText(rawMessage).slice(0, 220);
+  const lower = rawMessage.toLowerCase();
+  const status =
+    typeof (err as { status?: unknown })?.status === 'number'
+      ? Number((err as { status?: unknown }).status)
+      : typeof (err as { statusCode?: unknown })?.statusCode === 'number'
+        ? Number((err as { statusCode?: unknown }).statusCode)
+        : 0;
+
+  const isRateLimit =
+    status === 429 ||
+    lower.includes('429') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit');
+
+  const isTransient =
+    isRateLimit ||
+    status === 408 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    lower.includes('timed out') ||
+    lower.includes('timeout') ||
+    lower.includes('etimedout') ||
+    lower.includes('econnreset') ||
+    lower.includes('fetch failed') ||
+    lower.includes('unavailable') ||
+    lower.includes('empty structured output');
+
+  return { retryable: isTransient, isRateLimit, safeMessage };
+}
+
+async function runWithTimeout<T>(operation: string, timeoutMs: number, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      fn(controller.signal),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new GeminiUnavailableError(`Gemini ${operation} timed out after ${timeoutMs}ms.`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally { if (timer) clearTimeout(timer); }
+}
+
+function parseJsonOutput<TSchema extends z.ZodTypeAny>(
+  rawText: string | null | undefined,
+  schema: TSchema,
+): z.output<TSchema> {
   if (!rawText) {
     throw new Error('Gemini returned empty structured output');
   }
@@ -255,19 +359,23 @@ function parseJsonOutput<T>(rawText: string | null | undefined, schema: z.ZodTyp
   const unwrapped = trimmed.startsWith('```')
     ? trimmed.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim()
     : trimmed;
-  return schema.parse(JSON.parse(unwrapped));
+  return schema.parse(JSON.parse(unwrapped)) as z.output<TSchema>;
 }
 
 export class GeminiAIProvider implements AIProvider {
   readonly isLive = true;
   readonly modelName: string;
   readonly embeddingModelName: string;
+  readonly timeoutMs: number;
+  readonly maxRetries: number;
   private readonly client: GoogleGenAI;
 
   constructor(options: {
     apiKey: string;
     reasoningModel?: string;
     embeddingModel?: string;
+    timeoutMs?: number;
+    maxRetries?: number;
   }) {
     if (!options.apiKey) {
       throw new GeminiNotConfiguredError();
@@ -275,6 +383,40 @@ export class GeminiAIProvider implements AIProvider {
     this.client = new GoogleGenAI({ apiKey: options.apiKey });
     this.modelName = options.reasoningModel || 'gemini-4-hydrogen';
     this.embeddingModelName = options.embeddingModel || 'gemini-embedding-2';
+    this.timeoutMs = options.timeoutMs ?? 45_000;
+    this.maxRetries = options.maxRetries ?? 2;
+  }
+
+  private async withResilience<T>(operation: string, fn: (options: {signal: AbortSignal; timeoutMs: number}) => Promise<T>): Promise<T> {
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+      const timeoutMs = Math.min(this.timeoutMs, remainingAiBudgetMs());
+      if (timeoutMs < 1) throw new GeminiUnavailableError('AI request time budget exhausted. Saved reports can be retried.');
+      try {
+        return await runWithTimeout(operation, timeoutMs, (signal) => fn({signal, timeoutMs}));
+      } catch (err) {
+        lastErr = err;
+        const info = classifyGeminiError(err);
+        if (!info.retryable || attempt >= this.maxRetries) {
+          if (info.isRateLimit) {
+            throw new GeminiRateLimitError(
+              `Gemini AI rate limit reached during ${operation}: ${info.safeMessage}`,
+            );
+          }
+          if (info.retryable) {
+            throw new GeminiUnavailableError(
+              `Gemini AI temporary failure during ${operation}: ${info.safeMessage}`,
+            );
+          }
+          throw err;
+        }
+        const jitterMs = Math.floor(Math.random() * 200);
+        const backoffMs = Math.min(3000, 600 * 2 ** attempt + jitterMs);
+        if (remainingAiBudgetMs() <= backoffMs + 1) throw new GeminiUnavailableError('AI request time budget exhausted. Saved reports can be retried.');
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
+      }
+    }
+    throw lastErr;
   }
 
   async extractCharacteristics(input: {
@@ -283,6 +425,7 @@ export class GeminiAIProvider implements AIProvider {
     category: ItemCategory;
     description: string;
     privateNotes?: string;
+    confidentialEvidence?: string;
     image?: { base64: string; mimeType: string } | null;
   }): Promise<ExtractedCharacteristics> {
     const prompt = buildExtractionPrompt(input);
@@ -299,15 +442,17 @@ export class GeminiAIProvider implements AIProvider {
       });
     }
 
-    const interaction = await this.client.interactions.create({
-      model: this.modelName,
-      input: contentParts,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: EXTRACTION_JSON_SCHEMA,
-      },
-    });
+    const interaction = await this.withResilience('extractCharacteristics', ({signal, timeoutMs}) =>
+      this.client.interactions.create({
+        model: this.modelName,
+        input: contentParts,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: EXTRACTION_JSON_SCHEMA,
+        },
+      }, { timeout_ms: timeoutMs, fetch_options: {signal}, retries: {strategy: 'none'} }),
+    );
 
     return parseJsonOutput(interaction.output_text, ExtractedCharacteristicsSchema);
   }
@@ -329,11 +474,13 @@ export class GeminiAIProvider implements AIProvider {
       });
     }
 
-    const response = await this.client.models.embedContent({
-      model: this.embeddingModelName,
-      contents: parts,
-      config: { outputDimensionality: 768 },
-    });
+    const response = await this.withResilience('embedItem', ({signal, timeoutMs}) =>
+      this.client.models.embedContent({
+        model: this.embeddingModelName,
+        contents: parts,
+        config: { outputDimensionality: 768, abortSignal: signal, httpOptions: {timeout: timeoutMs} },
+      }),
+    );
 
     const values = response.embeddings?.[0]?.values;
     if (!values || values.length === 0) {
@@ -375,15 +522,17 @@ export class GeminiAIProvider implements AIProvider {
       });
     }
 
-    const interaction = await this.client.interactions.create({
-      model: this.modelName,
-      input: parts,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: PAIRWISE_JSON_SCHEMA,
-      },
-    });
+    const interaction = await this.withResilience('compareItemPair', ({signal, timeoutMs}) =>
+      this.client.interactions.create({
+        model: this.modelName,
+        input: parts,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: PAIRWISE_JSON_SCHEMA,
+        },
+      }, { timeout_ms: timeoutMs, fetch_options: {signal}, retries: {strategy: 'none'} }),
+    );
 
     const parsed = parseJsonOutput(interaction.output_text, PairwiseResultZod);
     return {
@@ -395,28 +544,18 @@ export class GeminiAIProvider implements AIProvider {
   async runMatchingDetectiveAgent(input: {
     sourceItem: ItemRecord;
     toolset: MatchingDetectiveToolset;
-  }): Promise<{
-    assessments: RankedMatchAssessment[];
-    toolsInvoked: string[];
-    agentNotes: string;
-  }> {
+  }) {
     const tools = [
       {
         type: 'function' as const,
         name: 'search_database_candidates',
         description:
-          'Searches the database for opposite-type lost/found items using multimodal embedding cosine similarity, Haversine geospatial proximity, and temporal compatibility.',
+          'Searches the database for opposite-type items using multimodal embedding similarity, physical fingerprint/serial overlap, geospatial proximity, and temporal compatibility.',
         parameters: {
           type: 'object',
           properties: {
-            maxRadiusKm: {
-              type: 'number',
-              description: 'Maximum search radius in kilometers (default 50).',
-            },
-            limit: {
-              type: 'integer',
-              description: 'Maximum number of candidates to return (default 8).',
-            },
+            maxRadiusKm: { type: 'number' },
+            limit: { type: 'integer' },
           },
         },
       },
@@ -424,14 +563,11 @@ export class GeminiAIProvider implements AIProvider {
         type: 'function' as const,
         name: 'inspect_candidate_pair',
         description:
-          'Runs side-by-side multimodal visual and semantic comparison between the source report and a specific candidate item.',
+          'Runs side-by-side multimodal comparison between the source report and a candidate item.',
         parameters: {
           type: 'object',
           properties: {
-            candidateItemId: {
-              type: 'string',
-              description: 'The ID of the candidate item from search_database_candidates.',
-            },
+            candidateItemId: { type: 'string' },
           },
           required: ['candidateItemId'],
         },
@@ -439,19 +575,19 @@ export class GeminiAIProvider implements AIProvider {
     ];
 
     const toolsInvoked: string[] = [];
-    let interaction = await this.client.interactions.create({
-      model: this.modelName,
-      input: buildDetectiveAgentPrompt(input.sourceItem),
-      tools,
-    });
+    let interaction = await this.withResilience('detectiveInit', ({signal, timeoutMs}) =>
+      this.client.interactions.create({
+        model: this.modelName,
+        input: buildDetectiveAgentPrompt(input.sourceItem),
+        tools,
+      }, { timeout_ms: timeoutMs, fetch_options: {signal}, retries: {strategy: 'none'} }),
+    );
 
     for (let turn = 0; turn < 6; turn += 1) {
       const fnSteps = (interaction.steps ?? []).filter(
         (step) => step.type === 'function_call',
       );
-      if (fnSteps.length === 0) {
-        break;
-      }
+      if (fnSteps.length === 0) break;
 
       const functionResults: Array<{
         type: 'function_result';
@@ -473,10 +609,9 @@ export class GeminiAIProvider implements AIProvider {
             limit: typeof args.limit === 'number' ? args.limit : undefined,
           });
         } else if (fnName === 'inspect_candidate_pair') {
-          const candidateId =
-            typeof args.candidateItemId === 'string' ? args.candidateItemId : '';
           resultObj = await input.toolset.inspectCandidatePair({
-            candidateItemId: candidateId,
+            candidateItemId:
+              typeof args.candidateItemId === 'string' ? args.candidateItemId : '',
           });
         } else {
           resultObj = { error: `Unknown tool: ${fnName}` };
@@ -490,25 +625,29 @@ export class GeminiAIProvider implements AIProvider {
         });
       }
 
-      interaction = await this.client.interactions.create({
-        model: this.modelName,
-        previous_interaction_id: interaction.id,
-        input: functionResults,
-        tools,
-      });
+      interaction = await this.withResilience(`detectiveTurn:${turn + 1}`, ({signal, timeoutMs}) =>
+        this.client.interactions.create({
+          model: this.modelName,
+          previous_interaction_id: interaction.id,
+          input: functionResults,
+          tools,
+        }, { timeout_ms: timeoutMs, fetch_options: {signal}, retries: {strategy: 'none'} }),
+      );
     }
 
-    const finalStructured = await this.client.interactions.create({
-      model: this.modelName,
-      previous_interaction_id: interaction.id,
-      input:
-        'Now return your final ranked match assessments as strict JSON matching the schema. Include only valid matches you investigated.',
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: RANKED_AGENT_OUTPUT_JSON_SCHEMA,
-      },
-    });
+    const finalStructured = await this.withResilience('detectiveFinalize', ({signal, timeoutMs}) =>
+      this.client.interactions.create({
+        model: this.modelName,
+        previous_interaction_id: interaction.id,
+        input:
+          'Now return your final ranked match assessments as strict JSON matching the schema.',
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: RANKED_AGENT_OUTPUT_JSON_SCHEMA,
+        },
+      }, { timeout_ms: timeoutMs, fetch_options: {signal}, retries: {strategy: 'none'} }),
+    );
 
     const parsed = parseJsonOutput(finalStructured.output_text, RankedAgentOutputZod);
     return {
@@ -534,7 +673,7 @@ export class GeminiAIProvider implements AIProvider {
     ];
 
     if (input.foundImage) {
-      parts.push({ type: 'text', text: 'Found Item Photo (for hidden detail inspection):' });
+      parts.push({ type: 'text', text: 'Found Item Photo (for concealed visual detail checks):' });
       parts.push({
         type: 'image',
         data: input.foundImage.base64,
@@ -542,15 +681,17 @@ export class GeminiAIProvider implements AIProvider {
       });
     }
 
-    const interaction = await this.client.interactions.create({
-      model: this.modelName,
-      input: parts,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: VERIFICATION_QUESTIONS_JSON_SCHEMA,
-      },
-    });
+    const interaction = await this.withResilience('generateVerificationQuestions', ({signal, timeoutMs}) =>
+      this.client.interactions.create({
+        model: this.modelName,
+        input: parts,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: VERIFICATION_QUESTIONS_JSON_SCHEMA,
+        },
+      }, { timeout_ms: timeoutMs, fetch_options: {signal}, retries: {strategy: 'none'} }),
+    );
 
     const parsed = parseJsonOutput(interaction.output_text, VerificationQuestionsZod);
     return parsed.questions.map((q) => ({
@@ -568,20 +709,24 @@ export class GeminiAIProvider implements AIProvider {
     foundItem: ItemRecord;
     questions: VerificationQuestionInternal[];
     answers: ClaimantAnswerItem[];
+    additionalEvidence?: AdditionalEvidenceEntry[];
   }): Promise<VerificationEvaluation> {
-    const interaction = await this.client.interactions.create({
-      model: this.modelName,
-      input: buildVerificationJudgePrompt(input),
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: VERIFICATION_EVAL_JSON_SCHEMA,
-      },
-    });
+    const interaction = await this.withResilience('evaluateVerificationAnswers', ({signal, timeoutMs}) =>
+      this.client.interactions.create({
+        model: this.modelName,
+        input: buildVerificationJudgePrompt(input),
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: VERIFICATION_EVAL_JSON_SCHEMA,
+        },
+      }, { timeout_ms: timeoutMs, fetch_options: {signal}, retries: {strategy: 'none'} }),
+    );
 
     const parsed = parseJsonOutput(interaction.output_text, VerificationJudgeZod);
     return {
       ...parsed,
+      insufficientEvidence: parsed.insufficientEvidence ?? false,
       evaluatedAt: new Date().toISOString(),
     };
   }
