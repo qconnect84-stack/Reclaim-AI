@@ -142,7 +142,8 @@ export function WorkspaceApp({
     : null;
 
   return (
-    <div id="app-shell" className="reclaim-workspace-shell">
+    <>
+      <div id="app-shell" className="reclaim-workspace-shell">
       <div
         id="scroll-progress"
         aria-hidden="true"
@@ -259,20 +260,21 @@ export function WorkspaceApp({
         )}
       </main>
 
-      <footer className="border-t border-forest-950/8 bg-white/70 py-6 px-4 sm:px-6 mt-auto">
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
-          <img
-            src={reclaimLogo}
-            width={1024}
-            height={341}
-            alt="ReClaim AI"
-            className="h-7 w-auto object-contain"
-          />
-          <p className="text-xs text-forest-900/75 text-center sm:text-right">
-            Privacy-first geospatial &amp; multimodal item recovery.
-          </p>
-        </div>
-      </footer>
+        <footer className="border-t border-forest-950/8 bg-white/70 py-6 px-4 sm:px-6 mt-auto">
+          <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
+            <img
+              src={reclaimLogo}
+              width={1024}
+              height={341}
+              alt="ReClaim AI"
+              className="h-7 w-auto object-contain"
+            />
+            <p className="text-xs text-forest-900/75 text-center sm:text-right">
+              Privacy-first geospatial &amp; multimodal item recovery.
+            </p>
+          </div>
+        </footer>
+      </div>
 
       <CaseInspectModal
         item={selectedInspectItem}
@@ -312,6 +314,6 @@ export function WorkspaceApp({
           <span id="toast-message">{toastMessage}</span>
         </div>
       )}
-    </div>
+    </>
   );
 }
