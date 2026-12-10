@@ -75,6 +75,25 @@ describe('Production Deployment, Security & Serverless Readiness', () => {
     } as NodeJS.ProcessEnv);
     expect(sbSecretCfg.supabaseServiceRoleKey).toBe('sb_secret_unmaskedExampleValue12345');
 
+    // Placeholder OAuth values must leave googleOAuth disabled
+    const placeholderOAuth = loadConfig({
+      NODE_ENV: 'development',
+      APP_ORIGIN: 'http://localhost:5173',
+      GOOGLE_OAUTH_CLIENT_ID: 'your_client_id',
+      GOOGLE_OAUTH_CLIENT_SECRET: 'your_client_secret',
+    } as NodeJS.ProcessEnv);
+    expect(placeholderOAuth.googleOAuth).toBeNull();
+
+    const activeOAuth = loadConfig({
+      NODE_ENV: 'development',
+      APP_ORIGIN: 'http://localhost:5173',
+      GOOGLE_OAUTH_CLIENT_ID: '692603371673-example.apps.googleusercontent.com',
+      GOOGLE_OAUTH_CLIENT_SECRET: 'GOCSPX-exampleSecretValue123',
+    } as NodeJS.ProcessEnv);
+    expect(activeOAuth.googleOAuth?.redirectUri).toBe(
+      'http://localhost:5173/api/auth/google/callback',
+    );
+
     expect(() =>
       loadConfig({
         NODE_ENV: 'production',
@@ -91,10 +110,11 @@ describe('Production Deployment, Security & Serverless Readiness', () => {
 
   it('redacts API keys, Postgres URLs, JWTs, and runtime secrets from logs', () => {
     const raw =
-      'Failed connecting to postgresql://postgres:supersecret@db.host:6543/postgres with key AIzaSyFAKEEXAMPLEKEY123456789012345 and Bearer eyJhbGciOiJIUzI1NiJ9.payload12345.sig1234567';
+      'Failed connecting to postgresql://postgres:supersecret@db.host:6543/postgres with key AIzaSyFAKEEXAMPLEKEY123456789012345, oauth GOCSPX-fakeOAuthSecretExample12345 and Bearer eyJhbGciOiJIUzI1NiJ9.payload12345.sig1234567';
     const clean = redactSensitiveText(raw, ['my-custom-session-secret-value-123']);
     expect(clean).not.toContain('supersecret');
     expect(clean).not.toContain('AIzaSy');
+    expect(clean).not.toContain('GOCSPX-');
     expect(clean).not.toContain('eyJhbGci');
 
     const logLine = sanitizeErrorForLog(

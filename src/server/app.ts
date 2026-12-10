@@ -237,6 +237,7 @@ export function createApp(deps: {
     deps.config.sessionSecret,
     deps.config.recoveryTokenSecret,
     deps.config.geminiApiKey,
+    deps.config.googleOAuth?.clientSecret,
     deps.config.supabaseServiceRoleKey,
     deps.config.databaseUrl,
   ];

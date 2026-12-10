@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Camera, KeyRound, Lock, PackageCheck, Search, Send, Sparkles, X } from 'lucide-react';
 import { CAMPUS_PRESETS, ITEM_CATEGORIES } from '../../shared/constants.js';
 import type {
@@ -9,11 +9,18 @@ import type {
   MatchPublicView,
   UserPublic,
 } from '../../shared/schemas.js';
-import { api, ApiError } from '../api/client.js';
+import { ApiError } from '../api/client.js';
+import {
+  generateIdempotencyKey,
+  submitItemReport,
+  toLocalDateTimeInput,
+  validateImageUploadFile,
+} from '../api/reportSubmission.js';
 import { LocationPicker } from './LocationPicker.js';
 
 interface ReportFormProps {
   showSampleTemplates: boolean;
+  initialType?: ItemType;
   user: UserPublic | null;
   aiConfigured: boolean;
   signedUploadsEnabled?: boolean;
@@ -25,13 +32,9 @@ interface ReportFormProps {
   }) => void;
 }
 
-function toLocalDateTimeInput(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 export function ReportForm({
   showSampleTemplates,
+  initialType = 'lost',
   user,
   aiConfigured,
   signedUploadsEnabled = false,
@@ -40,7 +43,11 @@ export function ReportForm({
   onSubmitted,
 }: ReportFormProps) {
   const defaultPreset = CAMPUS_PRESETS[0];
-  const [type, setType] = useState<ItemType>('lost');
+  const [type, setType] = useState<ItemType>(initialType);
+
+  useEffect(() => {
+    setType(initialType);
+  }, [initialType]);
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<ItemCategory>('electronics');
   const [description, setDescription] = useState('');
@@ -76,13 +83,9 @@ export function ReportForm({
       setImageFile(null);
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setError('Image exceeds 5 MB limit.');
-      setImageFile(null);
-      return;
-    }
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setError('Please upload a JPEG, PNG, or WebP image.');
+    const validationError = validateImageUploadFile(file);
+    if (validationError) {
+      setError(validationError);
       setImageFile(null);
       return;
     }
@@ -160,62 +163,28 @@ export function ReportForm({
     }
 
     if (!draftIdempotencyKeyRef.current) {
-      draftIdempotencyKeyRef.current =
-        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      draftIdempotencyKeyRef.current = generateIdempotencyKey();
     }
 
-    const fd = new FormData();
-    fd.append('type', type);
-    fd.append('title', title.trim());
-    fd.append('category', category);
-    fd.append('description', description.trim());
-    fd.append('privateNotes', privateNotes.trim());
-    fd.append('privateSerialNumber', privateSerialNumber.trim());
-    fd.append('serialIsTailOnly', String(serialIsTailOnly));
-    fd.append('confidentialEvidence', confidentialEvidence.trim());
-    fd.append('idempotencyKey', draftIdempotencyKeyRef.current);
-    fd.append('occurredAt', parsedDate.toISOString());
-    fd.append('placeName', location.placeName.trim());
-    fd.append('zone', (location.zone || '').trim());
-    fd.append('lat', String(location.lat));
-    fd.append('lng', String(location.lng));
-    fd.append('radiusMeters', String(location.radiusMeters ?? 250));
-    fd.append('isPrivateAddress', String(Boolean(location.isPrivateAddress)));
-    fd.append('privateLocationDetails', privateLocationDetails.trim());
     setSubmitting(true);
     onProcessingChange(true);
     try {
-      if (imageFile) {
-        if (signedUploadsEnabled && imageFile.size > 3.5 * 1024 * 1024) {
-          const mimeType = imageFile.type as 'image/jpeg' | 'image/png' | 'image/webp';
-          const ticket = await api.requestSignedUpload({
-            mimeType,
-            sizeBytes: imageFile.size,
-          });
-          if (ticket.mode === 'signed') {
-            const putRes = await fetch(ticket.signedUrl, {
-              method: 'PUT',
-              headers: { 'Content-Type': mimeType },
-              body: imageFile,
-            });
-            if (!putRes.ok) {
-              throw new ApiError(
-                'Direct private photo upload failed. Please try a smaller image or retry.',
-                putRes.status,
-              );
-            }
-            fd.append('uploadedImagePath', ticket.objectPath);
-          } else {
-            fd.append('image', imageFile);
-          }
-        } else {
-          fd.append('image', imageFile);
-        }
-      }
-
-      const res = await api.createItem(fd, draftIdempotencyKeyRef.current);
+      const res = await submitItemReport({
+        type,
+        title,
+        category,
+        description,
+        privateNotes,
+        privateSerialNumber,
+        serialIsTailOnly,
+        confidentialEvidence,
+        occurredAtIso: parsedDate.toISOString(),
+        location,
+        privateLocationDetails,
+        imageFile,
+        signedUploadsEnabled,
+        idempotencyKey: draftIdempotencyKeyRef.current,
+      });
       draftIdempotencyKeyRef.current = null;
       onSubmitted(res);
       setTitle('');

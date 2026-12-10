@@ -65,6 +65,8 @@ Set these in **Vercel Project Settings -> Environment Variables** (mark secrets 
 | `NODE_ENV` | Yes | `production` |
 | `APP_ORIGIN` | Yes | Public HTTPS origin (e.g., `https://reclaim-ai.vercel.app`) |
 | `CORS_ALLOWED_ORIGINS` | Optional | Comma-separated extra allowed origins (custom domain / preview aliases) |
+| `GOOGLE_OAUTH_CLIENT_ID` | Optional | Google OAuth 2.0 Web Client ID for **Continue with Google** (set Authorized Redirect URI to `<APP_ORIGIN>/api/auth/google/callback`) |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | Optional | Google OAuth 2.0 Web Client Secret (**server-only**, never `VITE_`) |
 | `STORAGE_MODE` | Yes | `supabase` (production startup on Vercel blocks `local`) |
 | `DATABASE_URL` | Yes | Supabase **Transaction Pooler** URI (port `6543`, IPv4-compatible): `postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres` |
 | `POSTGRES_SSL` | Yes | `true` (or `auto`): verifies the server certificate for remote databases; `false` is restricted to local hosts |
@@ -73,7 +75,8 @@ Set these in **Vercel Project Settings -> Environment Variables** (mark secrets 
 | `SUPABASE_URL` | Yes | Project API URL (`https://<project-ref>.supabase.co`) |
 | `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`) | Yes | Supabase `sb_secret_...` secret key (or legacy `service_role` JWT key) (**server-only**, unmasked, never `VITE_`) |
 | `SUPABASE_PUBLISHABLE_KEY` (or `SUPABASE_ANON_KEY`) | Optional | Supabase publishable/anon key (kept for CLI/integrations; Express enforces session auth) |
-| `SUPABASE_JWKS_URL` | Optional | Optional Supabase Auth JWKS URL if integrating external JWT verification |
+| `SUPABASE_JWKS_URL` | Optional | Supabase Auth JWKS URL used to verify Supabase OAuth PKCE JWTs (`<SUPABASE_URL>/auth/v1/.well-known/jwks.json`) |
+| `SUPABASE_OAUTH_PROVIDERS` | Optional | Comma-separated Supabase Auth providers exposed in login (`google`, `github`; default: `google`) |
 | `SUPABASE_STORAGE_BUCKET` | Optional | Private bucket name (defaults to `reclaim-evidence`) |
 | `GEMINI_API_KEY` | Yes | Google Gemini API key (**server-only**) |
 | `GEMINI_REASONING_MODEL` | Optional | Validated model ID (default: `gemini-4-hydrogen`) |

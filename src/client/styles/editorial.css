@@ -1,0 +1,115 @@
+@import "tailwindcss";
+
+@theme {
+  --color-forest-950: #0C1E17;
+  --color-forest-900: #132C22;
+  --color-forest-800: #1A3D2F;
+  --color-forest-700: #245240;
+  --color-forest-600: #2E6851;
+
+  --color-gold-100: #FAF3E3;
+  --color-gold-200: #F2E2BE;
+  --color-gold-300: #E5CA94;
+  --color-gold-400: #D4B06A;
+  --color-gold-500: #B89146;
+
+  --color-alabaster-50: #FCFBFA;
+  --color-alabaster-100: #F6F4EF;
+  --color-alabaster-200: #ECE8DF;
+
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+}
+
+:root {
+  --bg-page: #F6F4EF;
+  --surface: #FFFFFF;
+  --ink: #11211B;
+  --muted: #5A6B63;
+  --forest: #153528;
+  --gold: #DFC086;
+}
+
+html {
+  background-color: var(--bg-page);
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: clip;
+}
+
+body {
+  margin: 0;
+  overflow-x: clip;
+}
+
+.reclaim-workspace-shell {
+  background-color: var(--bg-page);
+  color: var(--ink);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+#scroll-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 2px;
+  width: 0%;
+  background: linear-gradient(90deg, #1A3D2F, #D4B06A);
+  z-index: 60;
+  pointer-events: none;
+}
+
+.hero-surface {
+  background: radial-gradient(circle at 76% 48%, rgba(46, 104, 81, 0.42) 0%, rgba(19, 44, 34, 0.96) 54%, #0E221A 100%);
+}
+
+.reveal-line {
+  overflow: hidden;
+  display: inline-block;
+  vertical-align: bottom;
+}
+.reveal-word {
+  display: inline-block;
+  will-change: transform, opacity;
+}
+
+@keyframes pulseHalo {
+  0% { transform: scale(0.95); opacity: 0.75; }
+  75% { transform: scale(1.75); opacity: 0; }
+  100% { transform: scale(1.75); opacity: 0; }
+}
+.live-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 1.5px solid #10B981;
+  animation: pulseHalo 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.input-editorial {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+.input-editorial:focus {
+  outline: none;
+  border-color: #1A3D2F;
+  box-shadow: 0 0 0 3px rgba(26, 61, 47, 0.08);
+  background-color: #FFFFFF;
+}
+
+.reclaim-workspace-shell .leaflet-container {
+  font-family: 'Inter', sans-serif !important;
+  background: #E8EFEA !important;
+  border-radius: 0.875rem;
+  z-index: 10;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot::after { animation: none !important; }
+}

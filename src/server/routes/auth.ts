@@ -11,6 +11,13 @@ import {
   type AuthenticatedRequest,
 } from '../auth/session.js';
 import type { AppConfig } from '../config.js';
+import { beginGoogleSignIn, consumeGoogleTransaction, resolveGoogleAccount, verifyGoogleIdentity } from '../auth/google.js';
+import {
+  beginSupabaseSignIn,
+  consumeSupabaseTransaction,
+  resolveSupabaseAccount,
+  verifySupabasePkceIdentity,
+} from '../auth/supabaseOAuth.js';
 import { DistributedRateLimitStore } from '../security/rateLimitStore.js';
 import type { Repository, UserRecord } from '../storage/repository.js';
 
@@ -43,9 +50,101 @@ export function createAuthRouter(repo: Repository, config: AppConfig): Router {
         user: req.user ?? null,
         demoUsers,
         demoUsersEnabled: config.enableDemoUsers,
+        googleLoginEnabled: Boolean(config.googleOAuth),
+        supabaseLoginEnabled: Boolean(config.supabaseOAuth),
+        supabaseProviders: config.supabaseOAuth?.providers ?? [],
       });
     } catch (err) {
       next(err);
+    }
+  });
+
+  router.get('/auth/google/start', authLimiter, (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!config.googleOAuth) {
+      res.redirect(303, '/?google_login=unavailable');
+      return;
+    }
+    beginGoogleSignIn(res, config.googleOAuth, config.sessionSecret);
+  });
+
+  router.get('/auth/google/callback', authLimiter, async (req, res) => {
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+    const oauth = config.googleOAuth;
+    if (!oauth) { res.redirect(303, '/?google_login=unavailable'); return; }
+    const transaction = consumeGoogleTransaction(req, res, oauth, config.sessionSecret);
+    if (!transaction) { res.redirect(303, '/?google_login=retry'); return; }
+    if (req.query.error === 'access_denied') { res.redirect(303, '/?google_login=cancelled'); return; }
+    if (typeof req.query.code !== 'string' || !req.query.code || req.query.code.length > 2048) {
+      res.redirect(303, '/?google_login=retry'); return;
+    }
+    try {
+      const identity = await verifyGoogleIdentity(req.query.code, transaction, oauth);
+      const user = await resolveGoogleAccount(repo, identity);
+      if (!user) { res.redirect(303, '/?google_login=existing_account'); return; }
+      setSessionCookie(res, toUserPublic(user), config.sessionSecret, config.isProduction || oauth.appOrigin.startsWith('https:'));
+      res.redirect(303, '/');
+    } catch {
+      res.redirect(303, '/?google_login=retry');
+    }
+  });
+
+  router.get('/auth/supabase/start', authLimiter, (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!config.supabaseOAuth) {
+      res.redirect(303, '/?supabase_login=unavailable');
+      return;
+    }
+    const provider =
+      typeof req.query.provider === 'string' ? req.query.provider : undefined;
+    beginSupabaseSignIn(res, config.supabaseOAuth, config.sessionSecret, provider);
+  });
+
+  router.get('/auth/supabase/callback', authLimiter, async (req, res) => {
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+    const supabaseOAuth = config.supabaseOAuth;
+    if (!supabaseOAuth) {
+      res.redirect(303, '/?supabase_login=unavailable');
+      return;
+    }
+    const transaction = consumeSupabaseTransaction(
+      req,
+      res,
+      supabaseOAuth,
+      config.sessionSecret,
+    );
+    if (!transaction) {
+      res.redirect(303, '/?supabase_login=retry');
+      return;
+    }
+    if (req.query.error === 'access_denied') {
+      res.redirect(303, '/?supabase_login=cancelled');
+      return;
+    }
+    if (typeof req.query.code !== 'string' || !req.query.code || req.query.code.length > 2048) {
+      res.redirect(303, '/?supabase_login=retry');
+      return;
+    }
+    try {
+      const identity = await verifySupabasePkceIdentity(
+        req.query.code,
+        transaction,
+        supabaseOAuth,
+      );
+      const user = await resolveSupabaseAccount(repo, identity);
+      if (!user) {
+        res.redirect(303, '/?supabase_login=existing_account');
+        return;
+      }
+      setSessionCookie(
+        res,
+        toUserPublic(user),
+        config.sessionSecret,
+        config.isProduction || supabaseOAuth.appOrigin.startsWith('https:'),
+      );
+      res.redirect(303, '/');
+    } catch {
+      res.redirect(303, '/?supabase_login=retry');
     }
   });
 

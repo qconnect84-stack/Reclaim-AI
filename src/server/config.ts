@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readGoogleOAuthConfig, type GoogleOAuthConfig } from './auth/google.js';
+import { readSupabaseOAuthConfig, type SupabaseOAuthConfig } from './auth/supabaseOAuth.js';
 
 export interface AppConfig {
   port: number;
@@ -8,6 +10,8 @@ export interface AppConfig {
   isProduction: boolean;
   isVercel?: boolean;
   appOrigin: string;
+  googleOAuth?: GoogleOAuthConfig | null;
+  supabaseOAuth?: SupabaseOAuthConfig | null;
   allowedOrigins?: string[];
   geminiApiKey: string | null;
   geminiReasoningModel: string;
@@ -256,6 +260,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     isProduction,
     isVercel,
     appOrigin,
+    googleOAuth: readGoogleOAuthConfig(env, appOrigin, isProduction),
+    supabaseOAuth: readSupabaseOAuthConfig(env, appOrigin, isProduction),
     allowedOrigins,
     geminiApiKey,
     geminiReasoningModel,

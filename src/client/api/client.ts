@@ -31,6 +31,9 @@ export interface HealthResponse {
 }
 
 export interface AuthMeResponse {
+  googleLoginEnabled?: boolean;
+  supabaseLoginEnabled?: boolean;
+  supabaseProviders?: Array<'google' | 'github'>;
   user: UserPublic | null;
   demoUsers: UserPublic[];
   demoUsersEnabled: boolean;

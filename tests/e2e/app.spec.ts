@@ -189,6 +189,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
+  server.closeAllConnections?.();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await repo.close();
   await fs.rm(tempDir, { recursive: true, force: true });
@@ -197,46 +198,7 @@ test.afterAll(async () => {
 test('full Lost & Found fingerprinting, disambiguation, modal keyboard focus, single-use PIN handoff, member & steward timelines, and WCAG 2.1 AA checks', async ({
   page,
 }) => {
-  await page.goto('/');
-
-  // Initial page + Auth Modal WCAG 2.1 AA + keyboard focus containment checks (R20)
-  const initialAxe = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
-    .analyze();
-  expect(initialAxe.violations).toEqual([]);
-
-  const signInTrigger = page.getByRole('button', { name: /Sign in \/ Register/i });
-  await signInTrigger.focus();
-  await signInTrigger.click();
-  const authDialog = page.getByRole('dialog');
-  await expect(authDialog).toBeVisible();
-
-  // Wait a tick for initial focus inside dialog and verify Tab stays trapped inside
-  await page.waitForTimeout(50);
-  const insideBeforeTab = await authDialog.evaluate((el) => el.contains(document.activeElement));
-  expect(insideBeforeTab).toBe(true);
-  await page.keyboard.press('Tab');
-  const insideAfterTab = await authDialog.evaluate((el) => el.contains(document.activeElement));
-  expect(insideAfterTab).toBe(true);
-
-  const authAxe = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
-    .analyze();
-  expect(authAxe.violations).toEqual([]);
-  await page.keyboard.press('Escape');
-  await expect(authDialog).toHaveCount(0);
-  await expect(signInTrigger).toBeFocused();
-
-  // 1. Switch to Maya Lin (Owner), test geolocation permission denial handling, manual coordinates & OSM place preset, and submit Lost sample
-  await page.getByLabel('Switch demo persona').selectOption('demo-maya-lin');
-  await expect(page.getByText(/Signed in as Maya Lin/i)).toBeVisible();
-
-  // Verify OpenStreetMap attribution is rendered on the LocationPicker map
-  await expect(
-    page.locator('#panel-report .leaflet-control-attribution a[href*="openstreetmap.org"]'),
-  ).toBeVisible();
-
-  // Verify Browser Geolocation permission denial error handling
+  // Pre-seed denied geolocation for Report Studio permission error test
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'geolocation', {
       configurable: true,
@@ -253,38 +215,64 @@ test('full Lost & Found fingerprinting, disambiguation, modal keyboard focus, si
       },
     });
   });
-  await page.reload();
-  await page.getByLabel('Switch demo persona').selectOption('demo-maya-lin');
+
+  await page.goto('/');
+
+  // 0. Login page loads FIRST before workspace; verify WCAG 2.1 AA on standalone Login page
+  await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
+  await expect(page.locator('#app-shell')).toHaveCount(0);
+  const loginAxe = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
+    .analyze();
+  expect(loginAxe.violations).toEqual([]);
+
+  // Sign in via Demo account as Maya Lin -> lands cleanly on 4-tab Workspace (Report Lost / Found tab)
+  await page.locator('details.auth-demo summary').click();
+  await page.getByRole('button', { name: /Maya Lin/i }).click();
+  await expect(page.locator('#view-report')).toBeVisible();
+  await expect(page.getByRole('heading', { name: /What if lost didn’t mean gone\?/i })).toBeVisible();
+  await expect(page.locator('#hero-3d-canvas')).toBeAttached();
+  await expect(page.locator('.hero-surface .reveal-word').first()).toHaveCSS('opacity', '1', {
+    timeout: 5000,
+  });
+
+  // Verify OpenStreetMap attribution on the Report Studio Leaflet map & run WCAG 2.1 AA
+  await expect(
+    page.locator('#report-map .leaflet-control-attribution a[href*="openstreetmap.org"]'),
+  ).toBeVisible();
   await page.getByRole('button', { name: /Use Current Location/i }).click();
   await expect(page.getByText(/Location permission denied/i)).toBeVisible();
 
-  // Verify manual location entry + campus preset selection
   await page.getByRole('button', { name: 'Prefill Lost Sample' }).click();
   await page.getByLabel(/Hide exact street\/landmark name publicly/i).check();
   await page.getByLabel(/Private exact location notes/i).fill('2nd floor silent booth #4');
-  await page.getByRole('button', { name: /Submit & Run Detective Agent/i }).click();
 
-  await expect(
-    page.getByText(/Report "Matte Black Wireless Earbuds Case" fingerprinted and indexed/i),
-  ).toBeVisible();
+  const reportAxe = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
+    .analyze();
+  expect(reportAxe.violations).toEqual([]);
 
-  // 2. Switch to Arjun Patel (Finder) and submit Found sample -> triggers autonomous match (R14 & R08)
+  // 1. Submit Maya's Lost sample
+  await page.getByRole('button', { name: /Submit & Run Detective/i }).click();
+  await expect(page.locator('#detective-console')).toBeVisible();
+  await expect(page.getByText(/Signal indexed live on Case Board/i)).toBeVisible();
+
+  // 2. Switch to Arjun Patel (Finder) via header persona selector and submit Found sample -> triggers autonomous match (R14 & R08)
   await page.getByLabel('Switch demo persona').selectOption('demo-arjun-patel');
   await page.getByRole('button', { name: 'Prefill Found Sample' }).click();
-  await page.getByRole('button', { name: /Submit & Run Detective Agent/i }).click();
+  await page.getByRole('button', { name: /Submit & Run Detective/i }).click();
+  await expect(page.getByText(/match candidate found/i)).toBeVisible();
 
-  await expect(page.getByText(/Detective Agent found 1 potential match/i)).toBeVisible();
-
-  // 3. Check Case Board & OpenStreetMap Radar tab + Search Radius Filtering + Privacy + WCAG check
-  await page.getByRole('tab', { name: 'Case Board & Radar' }).click();
+  // 3. Open Case Board & Radar tab + Haversine Search Radius Filtering + Privacy + Modal + WCAG check
+  await page.getByRole('button', { name: /Inspect on Case Board & Radar/i }).click();
+  await expect(page.locator('#view-radar')).toBeVisible();
   await expect(
     page.getByRole('heading', { name: 'Interactive OpenStreetMap Lost & Found Radar' }),
   ).toBeVisible();
   await expect(
-    page.locator('#panel-board .leaflet-control-attribution a[href*="openstreetmap.org"]'),
+    page.locator('#view-radar .leaflet-control-attribution a[href*="openstreetmap.org"]').first(),
   ).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Matte Black Wireless Earbuds Case' })).toBeVisible();
-  await expect(page.getByText(/Digital Fingerprint/i).first()).toBeVisible();
   // Arjun (non-owner) must NOT see Maya's privateLocationDetails
   await expect(page.getByText(/2nd floor silent booth #4/i)).toHaveCount(0);
 
@@ -294,24 +282,52 @@ test('full Lost & Found fingerprinting, disambiguation, modal keyboard focus, si
   await expect(page.getByText(/via Haversine distance/i)).toBeVisible();
   await expect(page.getByText(/away/i).first()).toBeVisible();
 
-  const boardAxe = await new AxeBuilder({ page })
+  const radarAxe = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
     .analyze();
-  expect(boardAxe.violations).toEqual([]);
+  expect(radarAxe.violations).toEqual([]);
 
-  // 4. Switch back to Maya Lin (Owner) -> check Member Agent Timeline (R13), Notification Drawer, & Verification Q&A
+  // Inspect Case Modal & WCAG check
+  await page
+    .locator('.case-card', { hasText: 'Matte Black Wireless Earbuds Case' })
+    .getByRole('button', { name: /Inspect/i })
+    .click();
+  const caseModal = page.getByRole('dialog');
+  await expect(caseModal).toBeVisible();
+  const caseModalAxe = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
+    .analyze();
+  expect(caseModalAxe.violations).toEqual([]);
+  await page.getByRole('button', { name: 'Close modal' }).click();
+  await expect(caseModal).toHaveCount(0);
+
+  // 4. Switch back to Maya Lin (Owner) -> check Agent Timeline (R13), Notification Drawer focus trap/Esc/WCAG (R20), & Verification Q&A
   await page.getByLabel('Switch demo persona').selectOption('demo-maya-lin');
-  await page.getByRole('tab', { name: 'Agent Timeline' }).click();
+  await page.getByRole('tab', { name: /Agent Timeline/i }).click();
   await expect(page.getByRole('heading', { name: /Auditable Agent Activity Timeline/i })).toBeVisible();
 
-  await page.getByRole('button', { name: /Notifications/i }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  const notifTrigger = page.getByRole('button', { name: /Notifications/i });
+  await notifTrigger.focus();
+  await notifTrigger.click();
+  const notifDialog = page.getByRole('dialog');
+  await expect(notifDialog).toBeVisible();
+  await page.waitForTimeout(50);
+  expect(await notifDialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Tab');
+  expect(await notifDialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+
   const notifAxe = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
     .analyze();
   expect(notifAxe.violations).toEqual([]);
+
+  await page.keyboard.press('Escape');
+  await expect(notifDialog).toHaveCount(0);
+  await expect(notifTrigger).toBeFocused();
+  await notifTrigger.click();
+  await expect(notifDialog).toBeVisible();
   await page.getByRole('button', { name: 'Open Match Case' }).first().click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(notifDialog).toHaveCount(0);
 
   await expect(page.getByText(/Visual Product Match \(Not Proof\)/i)).toBeVisible();
   await expect(page.getByText(/Identity Disambiguation/i).first()).toBeVisible();
@@ -319,7 +335,6 @@ test('full Lost & Found fingerprinting, disambiguation, modal keyboard focus, si
   await page.getByLabel(/Q1\./i).fill('Silver ML dot sticker');
   await page.getByLabel(/Q2\./i).fill('Only the left earbud');
   await page.getByRole('button', { name: /Submit Ownership Verification/i }).click();
-
   await expect(page.getByText(/05 — Verification Judge:/i)).toBeVisible();
 
   const matchesAxe = await new AxeBuilder({ page })
@@ -329,12 +344,14 @@ test('full Lost & Found fingerprinting, disambiguation, modal keyboard focus, si
 
   // 5. Switch to Arjun Patel (Finder) -> Approve & issue PIN + Private Verified Recovery Location (R14)
   await page.getByLabel('Switch demo persona').selectOption('demo-arjun-patel');
+  await page.getByRole('tab', { name: /Matches & Recovery/i }).click();
   await page.getByRole('button', { name: /Approve & Issue Recovery PIN/i }).click();
   await expect(page.getByRole('heading', { name: /Complete Physical Handoff/i })).toBeVisible();
   await expect(page.getByText(/Private Verified Recovery Location:/i)).toBeVisible();
 
   // 6. Switch to Maya Lin -> read her single-use 6-digit handover code & verified recovery map
   await page.getByLabel('Switch demo persona').selectOption('demo-maya-lin');
+  await page.getByRole('tab', { name: /Matches & Recovery/i }).click();
   await expect(page.getByText(/Private Verified Recovery Location:/i)).toBeVisible();
   await expect(page.getByRole('link', { name: /Open in OpenStreetMap/i })).toBeVisible();
   const pinRegion = page.getByRole('region', { name: 'Your private recovery handoff PIN' });
@@ -344,20 +361,25 @@ test('full Lost & Found fingerprinting, disambiguation, modal keyboard focus, si
 
   // 7. Switch to Arjun Patel -> enter PIN & complete recovery
   await page.getByLabel('Switch demo persona').selectOption('demo-arjun-patel');
+  await page.getByRole('tab', { name: /Matches & Recovery/i }).click();
   await page.getByLabel('Enter 6-digit claimant recovery PIN').fill(pinText);
   await page.getByRole('button', { name: /Verify PIN & Complete Recovery/i }).click();
-
   await expect(page.getByText(/Item Successfully Reclaimed/i)).toBeVisible();
 
-  // 8. Switch to Elena Vance (Campus Steward) -> verify Admin Review & Audit Timeline + WCAG
+  // 8. Switch to Elena Vance (Campus Steward) -> verify Steward Audit Timeline + WCAG
   await page.getByLabel('Switch demo persona').selectOption('demo-elena-vance');
-  await page.getByRole('tab', { name: /Admin Review & Audit/i }).click();
+  await page.getByRole('tab', { name: /Agent Timeline & Audit/i }).click();
   await expect(page.getByRole('heading', { name: /Auditable Agent Activity Timeline/i })).toBeVisible();
 
   const adminAxe = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
     .analyze();
   expect(adminAxe.violations).toEqual([]);
+
+  // 9. Sign out returns cleanly to the standalone Login page
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
+  await expect(page.locator('#app-shell')).toHaveCount(0);
 });
 
 test('interactive Leaflet location selection (granted GPS, map click, draggable marker, manual inputs) and responsive mobile layout', async ({
@@ -370,65 +392,72 @@ test('interactive Leaflet location selection (granted GPS, map click, draggable 
   });
   const page = await context.newPage();
 
-  await page.goto('/');
+  try {
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
+    await page.locator('details.auth-demo summary').click();
+    await page.getByRole('button', { name: /Maya Lin/i }).click();
+    await expect(page.locator('#view-report')).toBeVisible();
 
-  const latInput = page.getByRole('spinbutton', { name: 'Latitude' });
-  const lngInput = page.getByRole('spinbutton', { name: 'Longitude' });
-  const radiusInput = page.getByRole('spinbutton', { name: 'Uncertainty radius (meters)' });
+    const latInput = page.getByRole('spinbutton', { name: 'Latitude' });
+    const lngInput = page.getByRole('spinbutton', { name: 'Longitude' });
+    const radiusInput = page.getByRole('spinbutton', { name: 'Uncertainty radius (meters)' });
 
-  // 1. Browser Geolocation granted -> updates coordinates
-  await page.getByRole('button', { name: /Use Current Location/i }).click();
-  await expect(latInput).toHaveValue('17.44888');
-  await expect(lngInput).toHaveValue('78.35222');
+    // 1. Browser Geolocation granted -> updates coordinates
+    await page.getByRole('button', { name: /Use Current Location/i }).click();
+    await expect(latInput).toHaveValue('17.44888');
+    await expect(lngInput).toHaveValue('78.35222');
 
-  // 2. Manual coordinate & radius entry updates inputs cleanly
-  await latInput.fill('17.4465');
-  await lngInput.fill('78.3514');
-  await radiusInput.fill('500');
-  await expect(latInput).toHaveValue('17.4465');
-  await expect(lngInput).toHaveValue('78.3514');
-  await expect(radiusInput).toHaveValue('500');
+    // 2. Manual coordinate & radius entry updates inputs cleanly
+    await latInput.fill('17.4465');
+    await lngInput.fill('78.3514');
+    await radiusInput.fill('500');
+    await radiusInput.blur();
+    await expect(latInput).toHaveValue('17.4465');
+    await expect(lngInput).toHaveValue('78.3514');
+    await expect(page.locator('#radius-label')).toHaveText('500 m');
+    await page.waitForTimeout(150);
 
-  // 3. Clicking the interactive Leaflet map updates coordinates
-  const mapEl = page.locator('#panel-report .reclaim-leaflet-picker');
-  await expect(mapEl).toBeVisible();
-  const box = await mapEl.boundingBox();
-  expect(box).not.toBeNull();
-  if (box) {
-    // Click slightly offset from center so coordinates change
-    await page.mouse.click(box.x + box.width * 0.72, box.y + box.height * 0.28);
-    await expect(latInput).not.toHaveValue('17.4465');
+    // 3. Clicking the interactive Leaflet map updates coordinates
+    const mapEl = page.locator('#report-map');
+    await mapEl.scrollIntoViewIfNeeded();
+    await expect(mapEl).toBeVisible();
+    const box = await mapEl.boundingBox();
+    expect(box).not.toBeNull();
+    if (box) {
+      await page.mouse.click(box.x + box.width * 0.78, box.y + box.height * 0.25);
+      await expect(latInput).not.toHaveValue('17.4465');
+    }
+
+    await page.waitForTimeout(200);
+
+    // 4. Draggable Leaflet marker can be dragged to a new coordinate
+    const markerEl = page.locator('#report-map .leaflet-marker-icon').first();
+    await expect(markerEl).toBeVisible();
+    const markerBox = await markerEl.boundingBox();
+    expect(markerBox).not.toBeNull();
+    const latBeforeDrag = await latInput.inputValue();
+    if (markerBox) {
+      await page.mouse.move(
+        markerBox.x + markerBox.width / 2,
+        markerBox.y + markerBox.height / 2,
+      );
+      await page.mouse.down();
+      await page.mouse.move(
+        markerBox.x + markerBox.width / 2 - 42,
+        markerBox.y + markerBox.height / 2 + 28,
+        { steps: 8 },
+      );
+      await page.mouse.up();
+      await expect(latInput).not.toHaveValue(latBeforeDrag);
+    }
+
+    // 5. Verify mobile responsive WCAG 2.1 AA with active Leaflet map
+    const mobileAxe = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
+      .analyze();
+    expect(mobileAxe.violations).toEqual([]);
+  } finally {
+    await context.close();
   }
-
-  // Wait for Leaflet recenter animation after click to settle before dragging marker
-  await page.waitForTimeout(500);
-
-  // 4. Draggable Leaflet marker can be dragged to a new coordinate
-  const markerEl = page.locator('#panel-report .leaflet-marker-icon').first();
-  await expect(markerEl).toBeVisible();
-  const markerBox = await markerEl.boundingBox();
-  expect(markerBox).not.toBeNull();
-  const latBeforeDrag = await latInput.inputValue();
-  if (markerBox) {
-    await page.mouse.move(
-      markerBox.x + markerBox.width / 2,
-      markerBox.y + markerBox.height / 2,
-    );
-    await page.mouse.down();
-    await page.mouse.move(
-      markerBox.x + markerBox.width / 2 - 42,
-      markerBox.y + markerBox.height / 2 + 28,
-      { steps: 8 },
-    );
-    await page.mouse.up();
-    await expect(latInput).not.toHaveValue(latBeforeDrag);
-  }
-
-  // 5. Verify mobile responsive WCAG 2.1 AA with active Leaflet map
-  const mobileAxe = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
-    .analyze();
-  expect(mobileAxe.violations).toEqual([]);
-
-  await context.close();
 });

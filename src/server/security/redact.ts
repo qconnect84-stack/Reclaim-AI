@@ -1,5 +1,6 @@
 const SECRET_PATTERNS: Array<{ re: RegExp; replacement: string }> = [
   { re: /AIza[0-9A-Za-z_-]{20,}/g, replacement: '[REDACTED_GOOGLE_KEY]' },
+  { re: /\bGOCSPX-[0-9A-Za-z_-]{12,}/g, replacement: '[REDACTED_GOOGLE_OAUTH_SECRET]' },
   { re: /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, replacement: 'Bearer [REDACTED]' },
   { re: /postgres(?:ql)?:\/\/[^\s"'`]+/gi, replacement: 'postgresql://[REDACTED]' },
   { re: /\bsb_(?:secret|publishable)_[0-9A-Za-z_-]+/g, replacement: '[REDACTED_SUPABASE_KEY]' },

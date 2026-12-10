@@ -1,10 +1,10 @@
-import { Bell, ClipboardList, Fingerprint, LogIn, LogOut, MapPin, ShieldCheck, UserCheck } from 'lucide-react';
+import { Bell, ClipboardList, Compass, Fingerprint, LogIn, LogOut, MapPin, ShieldCheck, UserCheck } from 'lucide-react';
 import type { UserPublic } from '../../shared/schemas.js';
 import type { HealthResponse } from '../api/client.js';
 
 const reclaimLogoUrl = new URL('../assets/reclaim-ai-return-pin.png', import.meta.url).href;
 
-export type ActiveTab = 'report' | 'board' | 'matches' | 'admin';
+export type ActiveTab = 'dashboard' | 'report' | 'board' | 'matches' | 'admin';
 
 interface HeaderProps {
   activeTab: ActiveTab;
@@ -46,7 +46,7 @@ export function Header(props: HeaderProps) {
       </a>
 
       <div className="header-inner">
-        <button className="brand-home" type="button" aria-label="ReClaim AI home" onClick={() => onSelectTab('report')}>
+        <button className="brand-home" type="button" aria-label="ReClaim AI home" onClick={() => onSelectTab('dashboard')}>
           <img src={reclaimLogoUrl} width={2172} height={724} alt="" className="brand-logo" />
         </button>
 
@@ -139,6 +139,17 @@ export function Header(props: HeaderProps) {
 
       <nav className="main-nav" aria-label="Primary sections">
         <div className="nav-inner" role="tablist" aria-label="Workspace views">
+          <button
+            id="tab-dashboard"
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'dashboard'}
+            aria-controls="panel-dashboard"
+            className="nav-tab"
+            onClick={() => onSelectTab('dashboard')}
+          >
+            <Compass size={17} aria-hidden="true" /> Dashboard
+          </button>
           <button
             id="tab-report"
             type="button"
