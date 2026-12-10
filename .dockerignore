@@ -1,0 +1,15 @@
+node_modules
+dist
+.git
+.env
+.env.*
+data
+uploads
+*.db
+*.sqlite
+coverage
+playwright-report
+test-results
+tests
+README.md
+docs

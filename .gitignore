@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+
+# Build outputs & caches
+dist/
+build/
+.vite/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*service-account*.json
+
+# Local databases & user uploads
+data/
+uploads/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+
+# Test & coverage outputs
+coverage/
+playwright-report/
+test-results/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
