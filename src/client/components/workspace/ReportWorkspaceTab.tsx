@@ -448,7 +448,7 @@ export function ReportWorkspaceTab({
               <span className="reveal-line"><span className="reveal-word">What</span></span>{' '}
               <span className="reveal-line"><span className="reveal-word">if</span></span>{' '}
               <span className="reveal-line"><span className="reveal-word italic text-gold-300">lost</span></span>{' '}
-              <span className="reveal-line"><span className="reveal-word">didn’t</span></span>
+              <span className="reveal-line"><span className="reveal-word">didn’t</span></span>{' '}
               <br />
               <span className="reveal-line"><span className="reveal-word">mean</span></span>{' '}
               <span className="reveal-line"><span className="reveal-word">gone?</span></span>
